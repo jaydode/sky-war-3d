@@ -463,7 +463,7 @@ uniform vec3 horizon_color : source_color = vec3(0.75, 0.87, 1.0);
 uniform vec3 sun_color : source_color = vec3(1.0, 0.98, 0.92);
 uniform vec3 sun_dir = vec3(-0.38, 0.74, 0.55);
 uniform float wave_speed = 1.1;
-uniform float wave_height = 0.4;
+uniform float wave_height = 0.28;
 
 void vertex() {
 	float t = TIME * wave_speed;
@@ -475,16 +475,28 @@ void vertex() {
 	NORMAL = normalize(vec3(-dx, 1.0 / max(wave_height, 0.05), -dz));
 }
 
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 void fragment() {
 	float t = TIME * wave_speed * 2.0;
-	vec3 n = normalize(NORMAL + vec3(sin(UV.x * 260.0 + t) * 0.05, 0.0, cos(UV.y * 200.0 - t * 1.3) * 0.05));
+	vec3 n = normalize(NORMAL + vec3(sin(UV.x * 260.0 + t) * 0.035, 0.0, cos(UV.y * 200.0 - t * 1.3) * 0.035));
 	float fres = pow(1.0 - clamp(dot(n, VIEW), 0.0, 1.0), 3.0);
 	vec3 col = mix(deep_color, water_color, clamp(0.45 + n.y * 0.55, 0.0, 1.0));
 	col = mix(col, horizon_color, fres * 0.55);
 	vec3 h = normalize(normalize(VIEW) + normalize(sun_dir));
-	float spec = pow(max(dot(n, h), 0.0), 90.0);
-	ALBEDO = col + sun_color * spec * 1.6;
-	EMISSION = sun_color * spec * 1.2;
+	float spec = pow(max(dot(n, h), 0.0), 140.0);
+	float foam = smoothstep(0.92, 1.0, noise(UV * 480.0 + vec2(t * 0.7, -t * 0.45))) * 0.25;
+	ALBEDO = col + sun_color * spec * 1.6 + vec3(foam);
+	EMISSION = sun_color * spec * 0.9;
 	ROUGHNESS = mix(0.1, 0.5, fres);
 	METALLIC = 0.25;
 	SPECULAR = 0.6;
@@ -558,21 +570,26 @@ func _ready() -> void:
 	osh.code = OCEAN_SHADER_CODE
 	ocean_shader = ShaderMaterial.new()
 	ocean_shader.shader = osh
-	ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.35, 0.62))
+	ocean_shader.set_shader_parameter("water_color", Color(0.015, 0.24, 0.48))
 	ocean_shader.set_shader_parameter("sun_dir", Vector3(-0.38, 0.74, 0.55).normalized())
 	ocean.material_override = ocean_shader
 	ocean.position = Vector3(0, -14, -220)
 	add_child(ocean)
 	for i in 14:
 		var isl := Node3D.new()
-		cylinder(isl, 2.0, 9.0, 5.0, Vector3.ZERO, mat(Color(0.16, 0.55, 0.25), 0, 0, 0.9))
-		cylinder(isl, 9.0, 11.0, 1.2, Vector3(0, -2.4, 0), mat(Color(0.9, 0.8, 0.55), 0, 0, 0.95))
-		for t in 3:
+		cylinder(isl, 9.5, 11.0, 1.2, Vector3(0, -2.4, 0), mat(Color(0.93, 0.82, 0.58), 0, 0, 0.95))
+		cylinder(isl, 9.0, 10.0, 4.0, Vector3(0, -0.2, 0), mat(Color(0.45, 0.38, 0.32), 0, 0, 1.0))
+		cylinder(isl, 9.0, 9.4, 1.0, Vector3(0, 2.3, 0), mat(Color(0.13, 0.45, 0.22), 0, 0, 0.9))
+		for t in randi_range(5, 7):
+			var th := randf_range(1.0, 1.8)
+			var ch := randf_range(1.5, 2.5)
 			var tp := Vector3(randf_range(-4.0, 4.0), 3.1, randf_range(-4.0, 4.0))
-			cylinder(isl, 0.14, 0.22, 1.3, tp, mat(Color(0.42, 0.28, 0.15), 0, 0, 0.9))
-			cylinder(isl, 0.0, 1.0, 1.9, tp + Vector3(0, 1.5, 0), mat(Color(0.12, 0.48, 0.2), 0, 0, 0.85))
-		for r in 2:
+			cylinder(isl, 0.14, 0.22, th, tp, mat(Color(0.42, 0.28, 0.15), 0, 0, 0.9))
+			cylinder(isl, 0.0, randf_range(0.8, 1.2), ch, tp + Vector3(0, th * 0.5 + ch * 0.5, 0), mat(Color(randf_range(0.08, 0.17), randf_range(0.35, 0.55), randf_range(0.14, 0.25)), 0, 0, 0.85))
+		for r in 3:
 			sphere(isl, randf_range(0.35, 0.7), Vector3(randf_range(-5.0, 5.0), 2.3, randf_range(-5.0, 5.0)), mat(Color(0.46, 0.45, 0.43), 0, 0, 0.95), Vector3(1.0, 0.7, 1.0))
+		isl.scale = Vector3.ONE * randf_range(0.8, 1.6)
+		isl.rotation.y = randf_range(0.0, TAU)
 		isl.position = Vector3(randf_range(-90, 90), -12.5, randf_range(-420, 30))
 		if absf(isl.position.x) < 22:
 			isl.position.x += signf(isl.position.x + 0.1) * 30
@@ -581,15 +598,24 @@ func _ready() -> void:
 	for i in 9:
 		var mtn := Node3D.new()
 		var mh := randf_range(45.0, 95.0)
-		cylinder(mtn, 0.0, mh * randf_range(0.55, 0.8), mh, Vector3.ZERO, mat(Color(0.32, 0.36, 0.44), 0, 0, 1.0))
+		var mr := mh * randf_range(0.55, 0.8)
+		cylinder(mtn, 0.0, mr, mh, Vector3.ZERO, mat(Color(0.36, 0.42, 0.55), 0, 0, 1.0))
+		cylinder(mtn, 0.0, mr / 3.0, mh / 3.0, Vector3(0, mh / 3.0, 0), mat(Color(0.95, 0.97, 1.0), 0, 0, 0.9))
+		var sh := mh * randf_range(0.35, 0.5)
+		cylinder(mtn, 0.0, mr * 0.45, sh, Vector3(mr * 0.65, -mh * 0.5 + sh * 0.5, mr * 0.15), mat(Color(0.36, 0.42, 0.55), 0, 0, 1.0))
 		mtn.position = Vector3(randf_range(-280, 280), -14.0, randf_range(-760, -540))
 		add_child(mtn)
 	for i in 26:
 		var cloud := Node3D.new()
-		var cm := mat(Color(1, 1, 1, 0.82), 0, 0, 1.0)
-		for j in 5:
-			sphere(cloud, randf_range(2.2, 4.2), Vector3(j * 3.2 - 6.0, randf_range(-0.8, 0.8), randf_range(-1.5, 1.5)), cm, Vector3(1.5, 0.55, 1.0))
-		cloud.position = Vector3(randf_range(-80, 80), randf_range(6, 26), randf_range(-420, 20))
+		var cm := mat(Color(1, 1, 1, 0.88), 0, 0, 1.0)
+		var um := mat(Color(0.82, 0.87, 0.95, 0.85), 0, 0, 1.0)
+		for j in 7:
+			if j < 4:
+				sphere(cloud, randf_range(2.4, 4.2), Vector3(j * 3.2 - 4.8, randf_range(-0.6, 0.2), randf_range(-1.5, 1.5)), um, Vector3(1.35, 0.75, 1.05))
+			else:
+				sphere(cloud, randf_range(2.2, 3.8), Vector3((j - 4) * 3.4 - 3.4, randf_range(1.3, 2.3), randf_range(-1.0, 1.0)), cm, Vector3(1.35, 0.75, 1.05))
+		cloud.scale = Vector3.ONE * randf_range(0.9, 1.9)
+		cloud.position = Vector3(randf_range(-80, 80), randf_range(8, 30), randf_range(-420, 20))
 		add_child(cloud)
 		clouds.append(cloud)
 	snd_shoot = AudioStreamPlayer.new()
