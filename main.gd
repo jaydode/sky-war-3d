@@ -1,42 +1,122 @@
 extends Node3D
-## Sky War 3D - a 3D jet combat game built entirely in code with Godot 4.
+## Sky War 3D v2 - Campaign stages, Survival, Hangar (jets + helicopter),
+## Weapons & equipment upgrades, coins and persistent save. Godot 4.
 
-var player: Node3D
-var camera: Camera3D
-var hud_score: Label
-var hud_health: ProgressBar
-var hud_wave: Label
-var center_label: Label
-var boss_bar: ProgressBar
+# ---------- Persistent data ----------
+var coins := 0
+var unlocked_stage := 1
+var best_survival := 0
+var selected_plane := 0
+var owned_planes := [true, false, false, false]
+var gun_level := 1
+var missile_level := 1
+var armor_level := 0
+var engine_level := 0
+var shield_level := 0
 
+const PLANES := [
+	{"name": "FALCON F-16", "desc": "Balanced fighter", "price": 0, "hp": 100.0, "speed": 1.0, "damage": 1.0, "heli": false, "color": Color(0.55, 0.62, 0.72), "accent": Color(0.1, 0.45, 1.0)},
+	{"name": "VIPER X", "desc": "Fast, deadly, fragile", "price": 400, "hp": 75.0, "speed": 1.45, "damage": 1.6, "heli": false, "color": Color(0.2, 0.22, 0.28), "accent": Color(1.0, 0.75, 0.1)},
+	{"name": "TITAN BOMBER", "desc": "Heavy armor, big guns", "price": 800, "hp": 190.0, "speed": 0.72, "damage": 1.35, "heli": false, "color": Color(0.32, 0.38, 0.3), "accent": Color(0.95, 0.4, 0.1)},
+	{"name": "APACHE HELI", "desc": "Helicopter, missile pods", "price": 650, "hp": 130.0, "speed": 0.85, "damage": 1.2, "heli": true, "color": Color(0.28, 0.34, 0.24), "accent": Color(1.0, 0.55, 0.1)},
+]
+const TOTAL_STAGES := 12
+
+# ---------- Runtime state ----------
+var mode := "menu" # menu / campaign / survival
 var playing := false
+var paused := false
 var game_over := false
+var stage := 1
+var stage_kills := 0
+var stage_target := 10
+var boss_spawned := false
 var score := 0
 var kills := 0
-var health := 100.0
 var wave := 1
+var health := 100.0
+var max_health := 100.0
+var shield_hp := 0.0
+var shield_max := 0.0
+var last_hit_time := -99.0
+var rapid_timer := 0.0
 var target_pos := Vector2.ZERO
 var dragging := false
 var shake := 0.0
 var time := 0.0
-
-var enemies: Array = []
-var bullets: Array = []
-var enemy_bullets: Array = []
-var missiles: Array = []
-var clouds: Array = []
-var islands: Array = []
-var effects: Array = []
-
 var spawn_timer := 0.0
 var shoot_timer := 0.0
 var missile_timer := 0.0
 var boss: Dictionary = {}
 
+var enemies: Array = []
+var bullets: Array = []
+var enemy_bullets: Array = []
+var missiles: Array = []
+var powerups: Array = []
+var clouds: Array = []
+var islands: Array = []
+var effects: Array = []
+
+# ---------- Scene refs ----------
+var player: Node3D
+var player_rotor: Node3D
+var camera: Camera3D
+var sun: DirectionalLight3D
+var sky_mat: ProceduralSkyMaterial
+var env_ref: Environment
+var ocean_mat: StandardMaterial3D
 var snd_shoot: AudioStreamPlayer
 var snd_boom: AudioStreamPlayer
 var snd_hit: AudioStreamPlayer
+var snd_coin: AudioStreamPlayer
 
+# ---------- UI refs ----------
+var hud: CanvasLayer
+var hud_score: Label
+var hud_info: Label
+var hud_coins: Label
+var hud_health: ProgressBar
+var hud_shield: ProgressBar
+var boss_bar: ProgressBar
+var center_label: Label
+var pause_btn: Button
+var screens := {}
+var screen_boxes := {}
+var menu_coins_label: Label
+
+func save_game() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("progress", "coins", coins)
+	cfg.set_value("progress", "unlocked_stage", unlocked_stage)
+	cfg.set_value("progress", "best_survival", best_survival)
+	cfg.set_value("progress", "selected_plane", selected_plane)
+	cfg.set_value("progress", "owned_planes", owned_planes)
+	cfg.set_value("upgrades", "gun", gun_level)
+	cfg.set_value("upgrades", "missile", missile_level)
+	cfg.set_value("upgrades", "armor", armor_level)
+	cfg.set_value("upgrades", "engine", engine_level)
+	cfg.set_value("upgrades", "shield", shield_level)
+	cfg.save("user://skywar_save.cfg")
+
+func load_game() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://skywar_save.cfg") != OK:
+		return
+	coins = int(cfg.get_value("progress", "coins", 0))
+	unlocked_stage = int(cfg.get_value("progress", "unlocked_stage", 1))
+	best_survival = int(cfg.get_value("progress", "best_survival", 0))
+	selected_plane = clampi(int(cfg.get_value("progress", "selected_plane", 0)), 0, PLANES.size() - 1)
+	var owned = cfg.get_value("progress", "owned_planes", owned_planes)
+	if owned is Array and owned.size() == PLANES.size():
+		owned_planes = owned
+	gun_level = int(cfg.get_value("upgrades", "gun", 1))
+	missile_level = int(cfg.get_value("upgrades", "missile", 1))
+	armor_level = int(cfg.get_value("upgrades", "armor", 0))
+	engine_level = int(cfg.get_value("upgrades", "engine", 0))
+	shield_level = int(cfg.get_value("upgrades", "shield", 0))
+
+# ---------- Mesh helpers ----------
 func mat(color: Color, emission := 0.0, metallic := 0.0, rough := 0.6) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
@@ -89,36 +169,81 @@ func cylinder(parent: Node3D, r_top: float, r_bottom: float, height: float, pos:
 	parent.add_child(mi)
 	return mi
 
-func make_jet(body_color: Color, accent: Color, big := false) -> Node3D:
+func make_jet(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 	var jet := Node3D.new()
-	var s := 1.9 if big else 1.0
 	var body := mat(body_color, 0.0, 0.65, 0.35)
 	var dark := mat(Color(0.12, 0.13, 0.16), 0.0, 0.5, 0.4)
 	var acc := mat(accent, 0.4, 0.3, 0.4)
-	# Fuselage pointing -Z
 	cylinder(jet, 0.32 * s, 0.55 * s, 4.6 * s, Vector3(0, 0, 0.4 * s), body, Vector3(deg_to_rad(90), 0, 0))
 	cylinder(jet, 0.02, 0.32 * s, 1.8 * s, Vector3(0, 0, -2.7 * s), acc, Vector3(deg_to_rad(-90), 0, 0))
-	# Cockpit
 	sphere(jet, 0.42 * s, Vector3(0, 0.38 * s, -0.9 * s), mat(Color(0.15, 0.55, 0.95, 0.85), 0.7, 0.9, 0.1), Vector3(0.85, 0.7, 1.9))
-	# Swept wings
 	box(jet, Vector3(3.4 * s, 0.09 * s, 1.15 * s), Vector3(-1.85 * s, -0.08 * s, 0.9 * s), body, Vector3(0, deg_to_rad(24), deg_to_rad(4)))
 	box(jet, Vector3(3.4 * s, 0.09 * s, 1.15 * s), Vector3(1.85 * s, -0.08 * s, 0.9 * s), body, Vector3(0, deg_to_rad(-24), deg_to_rad(-4)))
-	# Wing tips with lights
 	sphere(jet, 0.13 * s, Vector3(-3.35 * s, 0.05 * s, 1.62 * s), mat(Color(1, 0.15, 0.15), 2.5))
 	sphere(jet, 0.13 * s, Vector3(3.35 * s, 0.05 * s, 1.62 * s), mat(Color(0.15, 1, 0.3), 2.5))
-	# Tail fins
 	box(jet, Vector3(0.09 * s, 1.15 * s, 0.95 * s), Vector3(-0.55 * s, 0.55 * s, 2.35 * s), acc, Vector3(0, 0, deg_to_rad(18)))
 	box(jet, Vector3(0.09 * s, 1.15 * s, 0.95 * s), Vector3(0.55 * s, 0.55 * s, 2.35 * s), acc, Vector3(0, 0, deg_to_rad(-18)))
 	box(jet, Vector3(2.1 * s, 0.08 * s, 0.8 * s), Vector3(0, 0.05 * s, 2.5 * s), body)
-	# Engines + glow
 	for sx in [-0.42, 0.42]:
 		cylinder(jet, 0.3 * s, 0.36 * s, 1.1 * s, Vector3(sx * s, -0.12 * s, 2.35 * s), dark, Vector3(deg_to_rad(90), 0, 0))
 		sphere(jet, 0.27 * s, Vector3(sx * s, -0.12 * s, 2.95 * s), mat(Color(1.0, 0.55, 0.1), 3.5), Vector3(1, 1, 1.8))
-	# Missiles under wings
 	for sx in [-2.3, 2.3]:
 		cylinder(jet, 0.13 * s, 0.13 * s, 1.7 * s, Vector3(sx * s, -0.38 * s, 0.75 * s), mat(Color(0.9, 0.9, 0.92), 0, 0.4), Vector3(deg_to_rad(90), 0, 0))
 		cylinder(jet, 0.01, 0.13 * s, 0.45 * s, Vector3(sx * s, -0.38 * s, -0.32 * s), acc, Vector3(deg_to_rad(-90), 0, 0))
 	return jet
+
+func make_heli(body_color: Color, accent: Color, s := 1.0) -> Node3D:
+	var heli := Node3D.new()
+	var body := mat(body_color, 0.0, 0.45, 0.45)
+	var dark := mat(Color(0.12, 0.13, 0.16), 0.0, 0.5, 0.4)
+	var acc := mat(accent, 0.4, 0.3, 0.4)
+	# Fuselage + cockpit (nose -Z)
+	sphere(heli, 0.95 * s, Vector3(0, 0, 0.2 * s), body, Vector3(0.95, 0.95, 1.9))
+	sphere(heli, 0.68 * s, Vector3(0, 0.18 * s, -1.25 * s), mat(Color(0.15, 0.55, 0.95, 0.85), 0.7, 0.9, 0.1), Vector3(0.9, 0.85, 1.2))
+	box(heli, Vector3(1.1 * s, 0.5 * s, 1.6 * s), Vector3(0, 0.85 * s, 0.1 * s), dark)
+	# Tail boom + fin + tail rotor
+	cylinder(heli, 0.16 * s, 0.3 * s, 3.6 * s, Vector3(0, 0.25 * s, 3.4 * s), body, Vector3(deg_to_rad(90), 0, 0))
+	box(heli, Vector3(0.08 * s, 1.1 * s, 0.7 * s), Vector3(0, 0.75 * s, 5.0 * s), acc)
+	var tail_rotor := Node3D.new()
+	tail_rotor.position = Vector3(0.18 * s, 0.75 * s, 5.0 * s)
+	heli.add_child(tail_rotor)
+	box(tail_rotor, Vector3(0.05 * s, 1.5 * s, 0.16 * s), Vector3.ZERO, dark)
+	box(tail_rotor, Vector3(0.05 * s, 0.16 * s, 1.5 * s), Vector3.ZERO, dark)
+	heli.set_meta("tail_rotor", tail_rotor)
+	# Main rotor
+	var rotor := Node3D.new()
+	rotor.position = Vector3(0, 1.35 * s, 0.1 * s)
+	heli.add_child(rotor)
+	cylinder(rotor, 0.14 * s, 0.14 * s, 0.4 * s, Vector3(0, -0.15 * s, 0), dark)
+	for i in 4:
+		var blade := box(rotor, Vector3(5.6 * s, 0.05 * s, 0.34 * s), Vector3.ZERO, dark)
+		blade.rotation.y = deg_to_rad(45.0 * i)
+	sphere(rotor, 0.24 * s, Vector3.ZERO, acc)
+	heli.set_meta("rotor", rotor)
+	# Stub wings with missile pods + chin gun
+	box(heli, Vector3(3.6 * s, 0.12 * s, 0.8 * s), Vector3(0, -0.15 * s, 0.55 * s), body)
+	for sx in [-1.75, 1.75]:
+		cylinder(heli, 0.34 * s, 0.34 * s, 1.5 * s, Vector3(sx * s, -0.45 * s, 0.45 * s), dark, Vector3(deg_to_rad(90), 0, 0))
+		for k in 4:
+			var ang := TAU * k / 4.0
+			sphere(heli, 0.11 * s, Vector3((sx + cos(ang) * 0.17) * s, (-0.45 + sin(ang) * 0.17) * s, -0.32 * s), mat(Color(1, 0.5, 0.1), 1.5))
+	cylinder(heli, 0.09 * s, 0.09 * s, 1.1 * s, Vector3(0, -0.72 * s, -1.35 * s), dark, Vector3(deg_to_rad(90), 0, 0))
+	# Skids
+	for sx in [-0.75, 0.75]:
+		cylinder(heli, 0.06 * s, 0.06 * s, 2.6 * s, Vector3(sx * s, -1.25 * s, 0), dark, Vector3(deg_to_rad(90), 0, 0))
+		box(heli, Vector3(0.07 * s, 0.7 * s, 0.07 * s), Vector3(sx * s, -0.9 * s, -0.8 * s), dark)
+		box(heli, Vector3(0.07 * s, 0.7 * s, 0.07 * s), Vector3(sx * s, -0.9 * s, 0.9 * s), dark)
+	sphere(heli, 0.12 * s, Vector3(-1.85 * s, 0, 0.55 * s), mat(Color(1, 0.15, 0.15), 2.5))
+	sphere(heli, 0.12 * s, Vector3(1.85 * s, 0, 0.55 * s), mat(Color(0.15, 1, 0.3), 2.5))
+	return heli
+
+func make_drone(s := 0.55) -> Node3D:
+	var d := Node3D.new()
+	var body := mat(Color(0.25, 0.25, 0.3), 0, 0.6, 0.35)
+	sphere(d, 0.7 * s, Vector3.ZERO, body, Vector3(1, 0.6, 1.6))
+	sphere(d, 0.3 * s, Vector3(0, 0, -0.9 * s), mat(Color(1, 0.1, 0.1), 3.0))
+	box(d, Vector3(3.2 * s, 0.07 * s, 0.8 * s), Vector3(0, 0, 0.5 * s), body, Vector3(0, deg_to_rad(18), 0))
+	return d
 
 func make_sound(freq_from: float, freq_to: float, dur: float, noise_mix: float, volume: float) -> AudioStreamWAV:
 	var rate := 22050
@@ -130,11 +255,8 @@ func make_sound(freq_from: float, freq_to: float, dur: float, noise_mix: float, 
 		var t := float(i) / frames
 		var freq := lerpf(freq_from, freq_to, t)
 		phase += TAU * freq / rate
-		var tone := sin(phase)
-		var noise := randf_range(-1.0, 1.0)
-		var sample := (tone * (1.0 - noise_mix) + noise * noise_mix) * (1.0 - t) * volume
-		var v := int(clampf(sample, -1.0, 1.0) * 32767.0)
-		data.encode_s16(i * 2, v)
+		var sample := (sin(phase) * (1.0 - noise_mix) + randf_range(-1.0, 1.0) * noise_mix) * (1.0 - t) * volume
+		data.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS
 	stream.mix_rate = rate
@@ -143,56 +265,42 @@ func make_sound(freq_from: float, freq_to: float, dur: float, noise_mix: float, 
 
 func _ready() -> void:
 	randomize()
-	# Environment: sky, sun, fog
-	var env := Environment.new()
+	load_game()
+	env_ref = Environment.new()
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.12, 0.38, 0.85)
-	sky_mat.sky_horizon_color = Color(0.75, 0.87, 1.0)
-	sky_mat.ground_bottom_color = Color(0.05, 0.25, 0.45)
-	sky_mat.ground_horizon_color = Color(0.65, 0.8, 0.95)
-	sky_mat.sun_angle_max = 25.0
+	sky_mat = ProceduralSkyMaterial.new()
 	sky.sky_material = sky_mat
-	env.sky = sky
-	env.background_mode = Environment.BG_SKY
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.75, 0.86, 1.0)
-	env.fog_density = 0.0035
-	env.glow_enabled = true
+	env_ref.sky = sky
+	env_ref.background_mode = Environment.BG_SKY
+	env_ref.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env_ref.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env_ref.fog_enabled = true
+	env_ref.fog_density = 0.0035
+	env_ref.glow_enabled = true
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = env_ref
 	add_child(we)
-
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -35, 0)
 	sun.light_energy = 1.6
 	sun.shadow_enabled = true
 	add_child(sun)
-
 	camera = Camera3D.new()
 	camera.fov = 68
 	camera.position = Vector3(0, 4.2, 13.5)
-	camera.rotation_degrees = Vector3(-9, 0, 0)
 	add_child(camera)
-
-	# Ocean
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(600, 900)
 	ocean.mesh = plane
-	ocean.material_override = mat(Color(0.04, 0.35, 0.62), 0.0, 0.25, 0.25)
+	ocean_mat = mat(Color(0.04, 0.35, 0.62), 0.0, 0.25, 0.25)
+	ocean.material_override = ocean_mat
 	ocean.position = Vector3(0, -14, -220)
 	add_child(ocean)
-
-	# Islands and clouds that stream past
 	for i in 14:
 		var isl := Node3D.new()
-		var green := mat(Color(0.16, 0.55, 0.25), 0, 0, 0.9)
-		var sand := mat(Color(0.9, 0.8, 0.55), 0, 0, 0.95)
-		cylinder(isl, 2.0, 9.0, 5.0, Vector3.ZERO, green)
-		cylinder(isl, 9.0, 11.0, 1.2, Vector3(0, -2.4, 0), sand)
+		cylinder(isl, 2.0, 9.0, 5.0, Vector3.ZERO, mat(Color(0.16, 0.55, 0.25), 0, 0, 0.9))
+		cylinder(isl, 9.0, 11.0, 1.2, Vector3(0, -2.4, 0), mat(Color(0.9, 0.8, 0.55), 0, 0, 0.95))
 		isl.position = Vector3(randf_range(-90, 90), -12.5, randf_range(-420, 30))
 		if absf(isl.position.x) < 22:
 			isl.position.x += signf(isl.position.x + 0.1) * 30
@@ -206,15 +314,8 @@ func _ready() -> void:
 		cloud.position = Vector3(randf_range(-80, 80), randf_range(6, 26), randf_range(-420, 20))
 		add_child(cloud)
 		clouds.append(cloud)
-
-	player = make_jet(Color(0.55, 0.62, 0.72), Color(0.1, 0.45, 1.0))
-	player.position = Vector3(0, 0, 0)
-	add_child(player)
-	target_pos = Vector2.ZERO
-
-	# Sounds (synthesized, no audio files needed)
 	snd_shoot = AudioStreamPlayer.new()
-	snd_shoot.stream = make_sound(1400, 500, 0.09, 0.25, 0.25)
+	snd_shoot.stream = make_sound(1400, 500, 0.09, 0.25, 0.22)
 	add_child(snd_shoot)
 	snd_boom = AudioStreamPlayer.new()
 	snd_boom.stream = make_sound(160, 40, 0.55, 0.85, 0.8)
@@ -222,32 +323,136 @@ func _ready() -> void:
 	snd_hit = AudioStreamPlayer.new()
 	snd_hit.stream = make_sound(300, 90, 0.22, 0.6, 0.6)
 	add_child(snd_hit)
+	snd_coin = AudioStreamPlayer.new()
+	snd_coin.stream = make_sound(900, 1600, 0.16, 0.05, 0.4)
+	add_child(snd_coin)
+	build_player()
+	build_ui()
+	apply_palette(1)
+	show_screen("main")
 
-	build_hud()
-	show_center("SKY WAR 3D\n\nTap to take off\nDrag to fly - guns fire automatically")
+func build_player() -> void:
+	if player:
+		player.queue_free()
+	var p: Dictionary = PLANES[selected_plane]
+	if p.heli:
+		player = make_heli(p.color, p.accent)
+		player_rotor = player.get_meta("rotor")
+	else:
+		player = make_jet(p.color, p.accent, 1.25 if selected_plane == 2 else 1.0)
+		player_rotor = null
+	player.position = Vector3.ZERO
+	add_child(player)
 
-func build_hud() -> void:
+func apply_palette(n: int) -> void:
+	# Stage looks: day, sunset, night, dawn repeating; boss stages darker/redder
+	var idx := (n - 1) % 4
+	var boss_stage := n % 3 == 0
+	match idx:
+		0:
+			sky_mat.sky_top_color = Color(0.12, 0.38, 0.85)
+			sky_mat.sky_horizon_color = Color(0.75, 0.87, 1.0)
+			sun.light_color = Color(1, 0.98, 0.92)
+			sun.light_energy = 1.6
+			ocean_mat.albedo_color = Color(0.04, 0.35, 0.62)
+		1:
+			sky_mat.sky_top_color = Color(0.35, 0.25, 0.65)
+			sky_mat.sky_horizon_color = Color(1.0, 0.55, 0.3)
+			sun.light_color = Color(1, 0.65, 0.4)
+			sun.light_energy = 1.35
+			ocean_mat.albedo_color = Color(0.1, 0.25, 0.5)
+		2:
+			sky_mat.sky_top_color = Color(0.02, 0.05, 0.18)
+			sky_mat.sky_horizon_color = Color(0.15, 0.25, 0.5)
+			sun.light_color = Color(0.7, 0.8, 1.0)
+			sun.light_energy = 0.85
+			ocean_mat.albedo_color = Color(0.02, 0.12, 0.3)
+		3:
+			sky_mat.sky_top_color = Color(0.3, 0.55, 0.9)
+			sky_mat.sky_horizon_color = Color(1.0, 0.8, 0.6)
+			sun.light_color = Color(1, 0.85, 0.65)
+			sun.light_energy = 1.5
+			ocean_mat.albedo_color = Color(0.05, 0.4, 0.6)
+	if boss_stage:
+		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.9, 0.25, 0.15), 0.45)
+	sky_mat.ground_bottom_color = ocean_mat.albedo_color.darkened(0.4)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+	env_ref.fog_light_color = sky_mat.sky_horizon_color
+
+# ---------- UI ----------
+func make_button(text: String, font_size := 30) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(460, 58)
+	b.add_theme_font_size_override("font_size", font_size)
+	return b
+
+func make_title(text: String, size := 64) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_shadow_color", Color.BLACK)
+	l.add_theme_constant_override("shadow_offset_x", 3)
+	l.add_theme_constant_override("shadow_offset_y", 3)
+	return l
+
+func make_screen(name: String) -> VBoxContainer:
 	var layer := CanvasLayer.new()
+	layer.layer = 5
 	add_child(layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.05, 0.12, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(center)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	center.add_child(vbox)
+	screens[name] = layer
+	screen_boxes[name] = vbox
+	layer.visible = false
+	return vbox
+
+func clear_box(vbox: VBoxContainer) -> void:
+	for c in vbox.get_children():
+		vbox.remove_child(c)
+		c.free()
+
+func build_ui() -> void:
+	hud = CanvasLayer.new()
+	add_child(hud)
 	hud_score = Label.new()
-	hud_score.position = Vector2(24, 16)
-	hud_score.add_theme_font_size_override("font_size", 40)
-	hud_score.add_theme_color_override("font_shadow_color", Color.BLACK)
-	hud_score.add_theme_constant_override("shadow_offset_x", 2)
-	hud_score.add_theme_constant_override("shadow_offset_y", 2)
-	layer.add_child(hud_score)
-	hud_wave = Label.new()
-	hud_wave.position = Vector2(24, 66)
-	hud_wave.add_theme_font_size_override("font_size", 28)
-	layer.add_child(hud_wave)
+	hud_score.position = Vector2(24, 14)
+	hud_score.add_theme_font_size_override("font_size", 38)
+	hud.add_child(hud_score)
+	hud_info = Label.new()
+	hud_info.position = Vector2(24, 60)
+	hud_info.add_theme_font_size_override("font_size", 27)
+	hud.add_child(hud_info)
+	hud_coins = Label.new()
+	hud_coins.position = Vector2(24, 96)
+	hud_coins.add_theme_font_size_override("font_size", 27)
+	hud_coins.add_theme_color_override("font_color", Color(1, 0.85, 0.25))
+	hud.add_child(hud_coins)
 	hud_health = ProgressBar.new()
 	hud_health.min_value = 0
 	hud_health.max_value = 100
 	hud_health.value = 100
-	hud_health.custom_minimum_size = Vector2(320, 26)
-	hud_health.position = Vector2(24, 108)
+	hud_health.custom_minimum_size = Vector2(320, 24)
+	hud_health.position = Vector2(24, 134)
 	hud_health.show_percentage = false
-	layer.add_child(hud_health)
+	hud.add_child(hud_health)
+	hud_shield = ProgressBar.new()
+	hud_shield.min_value = 0
+	hud_shield.max_value = 100
+	hud_shield.value = 0
+	hud_shield.custom_minimum_size = Vector2(320, 14)
+	hud_shield.position = Vector2(24, 164)
+	hud_shield.show_percentage = false
+	hud.add_child(hud_shield)
 	boss_bar = ProgressBar.new()
 	boss_bar.min_value = 0
 	boss_bar.max_value = 100
@@ -257,25 +462,217 @@ func build_hud() -> void:
 	boss_bar.position = Vector2(-260, 24)
 	boss_bar.show_percentage = false
 	boss_bar.visible = false
-	layer.add_child(boss_bar)
-	# Crosshair
+	hud.add_child(boss_bar)
 	var cross := Label.new()
 	cross.text = "+"
 	cross.add_theme_font_size_override("font_size", 44)
 	cross.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	cross.position = Vector2(-14, -34)
-	layer.add_child(cross)
+	hud.add_child(cross)
 	center_label = Label.new()
 	center_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	center_label.add_theme_font_size_override("font_size", 54)
+	center_label.add_theme_font_size_override("font_size", 52)
 	center_label.add_theme_color_override("font_shadow_color", Color.BLACK)
 	center_label.add_theme_constant_override("shadow_offset_x", 3)
 	center_label.add_theme_constant_override("shadow_offset_y", 3)
 	center_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	center_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	layer.add_child(center_label)
-	update_hud()
+	center_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(center_label)
+	pause_btn = Button.new()
+	pause_btn.text = "II"
+	pause_btn.custom_minimum_size = Vector2(64, 54)
+	pause_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	pause_btn.position = Vector2(-84, 16)
+	pause_btn.add_theme_font_size_override("font_size", 28)
+	pause_btn.pressed.connect(func() -> void:
+		if playing and not game_over:
+			paused = true
+			show_screen("pause"))
+	hud.add_child(pause_btn)
+	for n in ["main", "stages", "hangar", "weapons", "result", "pause"]:
+		make_screen(n)
+	hud.visible = false
+
+func show_screen(name: String) -> void:
+	for key in screens:
+		screens[key].visible = key == name
+	if name == "":
+		return
+	match name:
+		"main": build_main_menu()
+		"stages": build_stage_select()
+		"hangar": build_hangar()
+		"weapons": build_weapons()
+		"pause": build_pause()
+
+func build_main_menu() -> void:
+	var v: VBoxContainer = screen_boxes["main"]
+	clear_box(v)
+	v.add_child(make_title("SKY WAR 3D", 76))
+	menu_coins_label = make_title("Coins: %d    Best Survival: %d" % [coins, best_survival], 30)
+	menu_coins_label.add_theme_color_override("font_color", Color(1, 0.85, 0.25))
+	v.add_child(menu_coins_label)
+	var b1 := make_button("CAMPAIGN  -  STAGES")
+	b1.pressed.connect(func() -> void: show_screen("stages"))
+	v.add_child(b1)
+	var b2 := make_button("SURVIVAL MODE")
+	b2.pressed.connect(func() -> void: start_run("survival", 1))
+	v.add_child(b2)
+	var b3 := make_button("HANGAR  -  PLANES & HELI")
+	b3.pressed.connect(func() -> void: show_screen("hangar"))
+	v.add_child(b3)
+	var b4 := make_button("WEAPONS & EQUIPMENT")
+	b4.pressed.connect(func() -> void: show_screen("weapons"))
+	v.add_child(b4)
+	var p: Dictionary = PLANES[selected_plane]
+	v.add_child(make_title("Flying: %s" % p.name, 26))
+
+func build_stage_select() -> void:
+	var v: VBoxContainer = screen_boxes["stages"]
+	clear_box(v)
+	v.add_child(make_title("SELECT STAGE", 54))
+	v.add_child(make_title("Every 3rd stage is a BOSS stage", 26))
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	v.add_child(grid)
+	for n in range(1, TOTAL_STAGES + 1):
+		var locked := n > unlocked_stage
+		var label := "%d" % n
+		if n % 3 == 0:
+			label += " BOSS"
+		if locked:
+			label += " LOCK"
+		var b := make_button(label, 26)
+		b.custom_minimum_size = Vector2(170, 62)
+		b.disabled = locked
+		var stage_num := n
+		b.pressed.connect(func() -> void: start_run("campaign", stage_num))
+		grid.add_child(b)
+	var back := make_button("BACK")
+	back.pressed.connect(func() -> void: show_screen("main"))
+	v.add_child(back)
+
+func build_hangar() -> void:
+	var v: VBoxContainer = screen_boxes["hangar"]
+	clear_box(v)
+	v.add_child(make_title("HANGAR", 54))
+	v.add_child(make_title("Coins: %d" % coins, 30))
+	for i in PLANES.size():
+		var p: Dictionary = PLANES[i]
+		var status := ""
+		if i == selected_plane:
+			status = "  [SELECTED]"
+		elif owned_planes[i]:
+			status = "  [OWNED - tap to fly]"
+		else:
+			status = "  [%d coins]" % int(p.price)
+		var b := make_button("%s - %s%s" % [p.name, p.desc, status], 25)
+		b.custom_minimum_size = Vector2(760, 56)
+		var idx := i
+		b.pressed.connect(func() -> void: choose_plane(idx))
+		v.add_child(b)
+	var back := make_button("BACK")
+	back.pressed.connect(func() -> void: show_screen("main"))
+	v.add_child(back)
+
+func choose_plane(idx: int) -> void:
+	if owned_planes[idx]:
+		selected_plane = idx
+	elif coins >= int(PLANES[idx].price):
+		coins -= int(PLANES[idx].price)
+		owned_planes[idx] = true
+		selected_plane = idx
+		snd_coin.play()
+	else:
+		return
+	save_game()
+	build_player()
+	build_hangar()
+
+func upgrade_cost(level: int, base: int) -> int:
+	return base * (level + 1)
+
+func build_weapons() -> void:
+	var v: VBoxContainer = screen_boxes["weapons"]
+	clear_box(v)
+	v.add_child(make_title("WEAPONS & EQUIPMENT", 48))
+	v.add_child(make_title("Coins: %d" % coins, 30))
+	var rows := [
+		["GUNS", gun_level, 4, 150, "More barrels + damage"],
+		["MISSILES", missile_level, 3, 200, "Homing missiles per volley"],
+		["ARMOR", armor_level, 4, 120, "+25 hull each level"],
+		["ENGINE", engine_level, 3, 120, "Faster maneuvering"],
+		["SHIELD", shield_level, 3, 180, "Regenerating energy shield"],
+	]
+	for r in rows:
+		var lvl := int(r[1])
+		var max_lvl := int(r[2])
+		var cost := upgrade_cost(lvl, int(r[3]))
+		var label := "%s  Lv %d/%d - %s" % [r[0], lvl, max_lvl, r[4]]
+		if lvl >= max_lvl:
+			label += "  [MAX]"
+		else:
+			label += "  [%d coins]" % cost
+		var b := make_button(label, 25)
+		b.custom_minimum_size = Vector2(800, 54)
+		b.disabled = lvl >= max_lvl or coins < cost
+		var key := String(r[0])
+		b.pressed.connect(func() -> void: buy_upgrade(key))
+		v.add_child(b)
+	var back := make_button("BACK")
+	back.pressed.connect(func() -> void: show_screen("main"))
+	v.add_child(back)
+
+func buy_upgrade(key: String) -> void:
+	match key:
+		"GUNS":
+			if gun_level < 4 and coins >= upgrade_cost(gun_level, 150):
+				coins -= upgrade_cost(gun_level, 150); gun_level += 1
+		"MISSILES":
+			if missile_level < 3 and coins >= upgrade_cost(missile_level, 200):
+				coins -= upgrade_cost(missile_level, 200); missile_level += 1
+		"ARMOR":
+			if armor_level < 4 and coins >= upgrade_cost(armor_level, 120):
+				coins -= upgrade_cost(armor_level, 120); armor_level += 1
+		"ENGINE":
+			if engine_level < 3 and coins >= upgrade_cost(engine_level, 120):
+				coins -= upgrade_cost(engine_level, 120); engine_level += 1
+		"SHIELD":
+			if shield_level < 3 and coins >= upgrade_cost(shield_level, 180):
+				coins -= upgrade_cost(shield_level, 180); shield_level += 1
+	snd_coin.play()
+	save_game()
+	build_weapons()
+
+func build_pause() -> void:
+	var v: VBoxContainer = screen_boxes["pause"]
+	clear_box(v)
+	v.add_child(make_title("PAUSED", 54))
+	var resume := make_button("RESUME")
+	resume.pressed.connect(func() -> void:
+		paused = false
+		show_screen(""))
+	v.add_child(resume)
+	var quit := make_button("QUIT TO MENU")
+	quit.pressed.connect(func() -> void: to_menu())
+	v.add_child(quit)
+
+func show_result(title: String, lines: String, primary_text: String, primary: Callable) -> void:
+	var v: VBoxContainer = screen_boxes["result"]
+	clear_box(v)
+	v.add_child(make_title(title, 58))
+	v.add_child(make_title(lines, 32))
+	var b := make_button(primary_text)
+	b.pressed.connect(primary)
+	v.add_child(b)
+	var menu := make_button("MAIN MENU")
+	menu.pressed.connect(func() -> void: to_menu())
+	v.add_child(menu)
+	show_screen("result")
 
 func show_center(text: String) -> void:
 	center_label.text = text
@@ -283,66 +680,145 @@ func show_center(text: String) -> void:
 
 func update_hud() -> void:
 	hud_score.text = "SCORE  %d" % score
-	hud_wave.text = "WAVE %d    KILLS %d" % [wave, kills]
+	if mode == "campaign":
+		hud_info.text = "STAGE %d   %d / %d" % [stage, mini(stage_kills, stage_target), stage_target]
+	else:
+		hud_info.text = "SURVIVAL   WAVE %d   KILLS %d" % [wave, kills]
+	hud_coins.text = "Coins: %d" % coins
+	hud_health.max_value = max_health
 	hud_health.value = health
+	hud_shield.visible = shield_max > 0
+	hud_shield.max_value = maxf(shield_max, 1.0)
+	hud_shield.value = shield_hp
 
-func start_game() -> void:
+# ---------- Game flow ----------
+func clear_entities() -> void:
 	for e in enemies:
 		e.node.queue_free()
-	for b in bullets + enemy_bullets + missiles:
+	for b in bullets + enemy_bullets + missiles + powerups:
 		b.node.queue_free()
-	enemies.clear(); bullets.clear(); enemy_bullets.clear(); missiles.clear()
+	enemies.clear(); bullets.clear(); enemy_bullets.clear(); missiles.clear(); powerups.clear()
 	boss = {}
 	boss_bar.visible = false
-	score = 0; kills = 0; health = 100.0; wave = 1
-	playing = true; game_over = false
+
+func to_menu() -> void:
+	playing = false
+	paused = false
+	game_over = false
+	mode = "menu"
+	clear_entities()
+	build_player()
+	player.visible = true
+	player.position = Vector3.ZERO
+	player.rotation = Vector3.ZERO
+	hud.visible = false
+	apply_palette(1)
+	show_center("")
+	show_screen("main")
+
+func start_run(run_mode: String, stage_num: int) -> void:
+	mode = run_mode
+	stage = stage_num
+	clear_entities()
+	build_player()
+	var p: Dictionary = PLANES[selected_plane]
+	max_health = float(p.hp) + armor_level * 25.0
+	health = max_health
+	shield_max = shield_level * 22.0
+	shield_hp = shield_max
+	score = 0
+	kills = 0
+	wave = 1
+	stage_kills = 0
+	boss_spawned = false
+	stage_target = 8 + stage * 2
+	rapid_timer = 0.0
+	playing = true
+	paused = false
+	game_over = false
 	player.visible = true
 	player.position = Vector3.ZERO
 	target_pos = Vector2.ZERO
-	show_center("")
+	spawn_timer = 0.6
+	shoot_timer = 0.0
+	missile_timer = 1.2
+	hud.visible = true
+	show_screen("")
+	apply_palette(stage if mode == "campaign" else 1)
+	if mode == "campaign":
+		show_center("STAGE %d%s" % [stage, "  -  BOSS STAGE" if stage % 3 == 0 else ""])
+	else:
+		show_center("SURVIVAL - HOW LONG CAN YOU LAST?")
+	get_tree().create_timer(1.8).timeout.connect(func() -> void:
+		if playing and not game_over: show_center(""))
 	update_hud()
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		if event.pressed:
-			if not playing or game_over:
-				start_game()
-			dragging = true
-		else:
-			dragging = false
-	elif event is InputEventScreenDrag and playing:
-		var vp := get_viewport().get_visible_rect().size
-		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
-		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
-	elif event is InputEventMouseButton and event.pressed:
-		if not playing or game_over:
-			start_game()
-		dragging = true
-	elif event is InputEventMouseMotion and playing and dragging:
-		var vp := get_viewport().get_visible_rect().size
-		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
-		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
+func difficulty() -> float:
+	if mode == "campaign":
+		return 1.0 + (stage - 1) * 0.22
+	return 1.0 + (wave - 1) * 0.18
 
 func spawn_enemy(is_boss := false) -> void:
-	var jet := make_jet(Color(0.45, 0.16, 0.16), Color(1.0, 0.25, 0.1), is_boss)
-	jet.rotation.y = PI
+	var diff := difficulty()
+	var kind := "jet"
+	var node: Node3D
+	var hp := (3.0 + diff * 1.6)
+	var speed := randf_range(30, 44) + diff * 3.0
+	var radius := 3.4
+	var reward := 100
+	if is_boss:
+		kind = "boss"
+		var final_boss := mode == "campaign" and stage == TOTAL_STAGES
+		node = make_jet(Color(0.3, 0.1, 0.12), Color(1.0, 0.2, 0.08), 2.6 if final_boss else 1.9)
+		hp = (150.0 if final_boss else 65.0) * diff
+		speed = 24.0
+		radius = 8.5
+		reward = 1000 if final_boss else 500
+	else:
+		var roll := randf()
+		var drone_chance := 0.22 if diff > 1.15 else 0.0
+		var bomber_chance := 0.14 if diff > 1.5 else 0.0
+		var heli_chance := 0.16 if diff > 1.3 else 0.0
+		if roll < drone_chance:
+			kind = "drone"
+			node = make_drone()
+			hp = 1.5
+			speed = randf_range(52, 66)
+			radius = 2.2
+			reward = 60
+		elif roll < drone_chance + bomber_chance:
+			kind = "bomber"
+			node = make_jet(Color(0.35, 0.3, 0.22), Color(1.0, 0.45, 0.1), 1.55)
+			hp = 16.0 * diff
+			speed = 21.0
+			radius = 5.6
+			reward = 250
+		elif roll < drone_chance + bomber_chance + heli_chance:
+			kind = "heli"
+			node = make_heli(Color(0.4, 0.18, 0.15), Color(1.0, 0.3, 0.1), 0.95)
+			hp = 9.0 * diff
+			speed = 25.0
+			radius = 4.2
+			reward = 200
+		else:
+			node = make_jet(Color(0.45, 0.16, 0.16), Color(1.0, 0.25, 0.1))
+	node.rotation.y = PI
 	var x := 0.0 if is_boss else randf_range(-14, 14)
 	var y := randf_range(-3, 8)
-	jet.position = Vector3(x, y, -170)
-	add_child(jet)
+	node.position = Vector3(x, y, -170)
+	add_child(node)
 	var e := {
-		"node": jet, "hp": 60.0 if is_boss else 3.0 + wave * 0.7,
-		"max_hp": 60.0 if is_boss else 3.0 + wave * 0.7,
-		"speed": 26.0 if is_boss else randf_range(30, 44) + wave * 1.6,
+		"node": node, "kind": kind, "hp": hp, "max_hp": hp, "speed": speed,
 		"phase": randf() * TAU, "shoot": randf_range(1.2, 2.6), "boss": is_boss,
-		"base_x": x, "base_y": y,
+		"base_x": x, "base_y": y, "radius": radius, "reward": reward,
 	}
 	enemies.append(e)
 	if is_boss:
 		boss = e
+		boss_spawned = true
 		boss_bar.visible = true
 		boss_bar.value = 100
-		show_center("⚠ BOSS INCOMING ⚠")
+		show_center("BOSS INCOMING")
 		get_tree().create_timer(1.6).timeout.connect(func() -> void:
 			if playing and not game_over: show_center(""))
 
@@ -365,7 +841,6 @@ func explode(pos: Vector3, big := false) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.55, 0.55)
 	quad.material = mat(Color(1.0, 0.6, 0.15), 2.2)
-	quad.orientation = PlaneMesh.FACE_Z
 	p.draw_pass_1 = quad
 	p.position = pos
 	add_child(p)
@@ -380,30 +855,74 @@ func explode(pos: Vector3, big := false) -> void:
 	effects.append({"node": flash, "ttl": 0.28})
 	snd_boom.play()
 
-func fire_bullet(from: Vector3, friendly: bool) -> void:
+func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
 	var node := Node3D.new()
 	var color := Color(1.0, 0.85, 0.25) if friendly else Color(1.0, 0.2, 0.25)
 	cylinder(node, 0.07, 0.07, 1.7, Vector3.ZERO, mat(color, 3.0), Vector3(deg_to_rad(90), 0, 0))
 	sphere(node, 0.16, Vector3(0, 0, -0.8 if friendly else 0.8), mat(color, 3.5))
 	node.position = from
 	add_child(node)
-	var vel := Vector3(0, 0, -150) if friendly else Vector3(0, 0, 62)
+	if vel == Vector3.ZERO:
+		vel = Vector3(0, 0, -150) if friendly else Vector3(0, 0, 62)
 	(bullets if friendly else enemy_bullets).append({"node": node, "vel": vel})
 
-func fire_missile() -> void:
-	if enemies.is_empty():
+func fire_missiles() -> void:
+	if enemies.is_empty() or missile_level <= 0:
 		return
+	var sorted := enemies.duplicate()
+	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.node.position.z > b.node.position.z)
+	for i in missile_level:
+		var target: Dictionary = sorted[mini(i, sorted.size() - 1)]
+		var node := Node3D.new()
+		cylinder(node, 0.16, 0.16, 1.9, Vector3.ZERO, mat(Color(0.92, 0.92, 0.95), 0, 0.4), Vector3(deg_to_rad(90), 0, 0))
+		cylinder(node, 0.01, 0.16, 0.55, Vector3(0, 0, -1.2), mat(Color(1, 0.3, 0.1), 0.6), Vector3(deg_to_rad(-90), 0, 0))
+		sphere(node, 0.3, Vector3(0, 0, 1.15), mat(Color(1, 0.6, 0.1), 3.5), Vector3(1, 1, 1.7))
+		var side := 2.3 if i % 2 == 0 else -2.3
+		node.position = player.position + Vector3(side, -0.4, 0.5)
+		add_child(node)
+		missiles.append({"node": node, "vel": Vector3(side * 4.0, 2.0, -55), "target": target})
+
+func drop_powerup(pos: Vector3) -> void:
+	var kinds := ["repair", "shield", "rapid", "coins"]
+	var kind: String = kinds[randi() % kinds.size()]
+	var colors := {"repair": Color(0.2, 1, 0.35), "shield": Color(0.25, 0.6, 1), "rapid": Color(1, 0.55, 0.1), "coins": Color(1, 0.85, 0.2)}
 	var node := Node3D.new()
-	cylinder(node, 0.16, 0.16, 1.9, Vector3.ZERO, mat(Color(0.92, 0.92, 0.95), 0, 0.4), Vector3(deg_to_rad(90), 0, 0))
-	cylinder(node, 0.01, 0.16, 0.55, Vector3(0, 0, -1.2), mat(Color(1, 0.3, 0.1), 0.6), Vector3(deg_to_rad(-90), 0, 0))
-	sphere(node, 0.3, Vector3(0, 0, 1.15), mat(Color(1, 0.6, 0.1), 3.5), Vector3(1, 1, 1.7))
-	node.position = player.position + Vector3(2.3 if missiles.size() % 2 == 0 else -2.3, -0.4, 0.5)
+	sphere(node, 0.85, Vector3.ZERO, mat(colors[kind], 1.8))
+	box(node, Vector3(1.9, 0.28, 0.28), Vector3.ZERO, mat(Color.WHITE, 1.2))
+	box(node, Vector3(0.28, 1.9, 0.28), Vector3.ZERO, mat(Color.WHITE, 1.2))
+	node.position = pos
 	add_child(node)
-	missiles.append({"node": node, "vel": Vector3(0, 0, -55), "target": enemies[0]})
+	powerups.append({"node": node, "kind": kind})
+
+func collect_powerup(kind: String) -> void:
+	snd_coin.play()
+	match kind:
+		"repair":
+			health = minf(max_health, health + 35.0)
+			show_center("+ REPAIR")
+		"shield":
+			shield_max = maxf(shield_max, 30.0)
+			shield_hp = shield_max
+			show_center("SHIELD UP")
+		"rapid":
+			rapid_timer = 9.0
+			show_center("RAPID FIRE")
+		"coins":
+			coins += 40
+			show_center("+40 COINS")
+	get_tree().create_timer(1.1).timeout.connect(func() -> void:
+		if playing and not game_over: show_center(""))
+	update_hud()
 
 func damage_player(amount: float) -> void:
-	if game_over:
+	if game_over or not playing:
 		return
+	last_hit_time = time
+	if shield_hp > 0:
+		var absorbed := minf(shield_hp, amount)
+		shield_hp -= absorbed
+		amount -= absorbed
 	health -= amount
 	shake = minf(shake + 0.55, 1.1)
 	snd_hit.play()
@@ -416,11 +935,98 @@ func damage_player(amount: float) -> void:
 		explode(player.position, true)
 		player.visible = false
 		boss_bar.visible = false
-		show_center("MISSION FAILED\n\nScore: %d   Kills: %d\n\nTap to fly again" % [score, kills])
+		if mode == "survival" and score > best_survival:
+			best_survival = score
+		save_game()
+		var retry_mode := mode
+		var retry_stage := stage
+		show_result("MISSION FAILED",
+			"Score: %d    Kills: %d\nCoins: %d" % [score, kills, coins],
+			"TRY AGAIN",
+			func() -> void: start_run(retry_mode, retry_stage))
+
+func stage_complete() -> void:
+	playing = false
+	var bonus := 60 + stage * 25 + (200 if stage % 3 == 0 else 0)
+	coins += bonus
+	if stage >= unlocked_stage and stage < TOTAL_STAGES:
+		unlocked_stage = stage + 1
+	save_game()
+	snd_coin.play()
+	var next_stage := mini(stage + 1, TOTAL_STAGES)
+	var finished_all := stage >= TOTAL_STAGES
+	show_result("STAGE %d COMPLETE" % stage,
+		"Score: %d    Kills: %d\nBonus: +%d coins%s" % [score, kills, bonus, "\nALL STAGES CLEARED" if finished_all else ""],
+		"PLAY AGAIN" if finished_all else "NEXT STAGE",
+		func() -> void: start_run("campaign", stage if finished_all else next_stage))
+
+func hit_enemy(index: int, dmg: float) -> void:
+	if index < 0 or index >= enemies.size():
+		return
+	var e: Dictionary = enemies[index]
+	e.hp -= dmg
+	if e.boss:
+		boss_bar.value = clampf(e.hp / e.max_hp * 100.0, 0, 100)
+	if e.hp > 0:
+		return
+	explode(e.node.position, e.boss or e.kind == "bomber")
+	score += int(e.reward)
+	kills += 1
+	coins += 15 if e.boss else 5
+	if randf() < 0.16 and not e.boss:
+		drop_powerup(e.node.position)
+	var was_boss: bool = e.boss
+	e.node.queue_free()
+	enemies.remove_at(index)
+	if was_boss:
+		boss = {}
+		boss_bar.visible = false
+		health = minf(max_health, health + 35.0)
+		if mode == "campaign":
+			stage_complete()
+			return
+		show_center("BOSS DESTROYED")
+		get_tree().create_timer(1.5).timeout.connect(func() -> void:
+			if playing and not game_over: show_center(""))
+	elif mode == "campaign":
+		stage_kills += 1
+		if stage_kills >= stage_target:
+			if stage % 3 == 0 and not boss_spawned:
+				spawn_enemy(true)
+			elif stage % 3 != 0:
+				stage_complete()
+				return
+	elif mode == "survival":
+		if kills % 12 == 0:
+			wave += 1
+			apply_palette(wave)
+			show_center("WAVE %d" % wave)
+			get_tree().create_timer(1.4).timeout.connect(func() -> void:
+				if playing and not game_over: show_center(""))
+		if kills % 30 == 0 and boss.is_empty():
+			spawn_enemy(true)
+	update_hud()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not playing or paused:
+		return
+	if event is InputEventScreenTouch:
+		dragging = event.pressed
+	elif event is InputEventScreenDrag:
+		var vp := get_viewport().get_visible_rect().size
+		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
+		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
+	elif event is InputEventMouseButton:
+		dragging = event.pressed
+	elif event is InputEventMouseMotion and dragging:
+		var vp := get_viewport().get_visible_rect().size
+		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
+		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
 
 func _process(delta: float) -> void:
+	if paused:
+		return
 	time += delta
-	# World streaming
 	for c in clouds:
 		c.position.z += delta * 34.0
 		if c.position.z > 35:
@@ -434,27 +1040,33 @@ func _process(delta: float) -> void:
 			isl.position.x = randf_range(-90, 90)
 			if absf(isl.position.x) < 22:
 				isl.position.x += signf(isl.position.x + 0.1) * 30
-	# Effects cleanup
 	for i in range(effects.size() - 1, -1, -1):
 		effects[i].ttl -= delta
 		if effects[i].ttl <= 0:
 			effects[i].node.queue_free()
 			effects.remove_at(i)
+	if player_rotor:
+		player_rotor.rotation.y += delta * 28.0
+		var tail = player.get_meta("tail_rotor") if player.has_meta("tail_rotor") else null
+		if tail:
+			tail.rotation.x += delta * 35.0
 
 	if not playing:
-		# Gentle menu hover
 		player.position.y = sin(time * 1.4) * 0.35
-		player.rotation.z = sin(time * 0.9) * 0.08
-		camera.position = Vector3(sin(time * 0.25) * 2.0, 4.2, 13.5)
-		camera.look_at(Vector3(0, 0.5, -20))
+		player.rotation.y = sin(time * 0.35) * 0.45
+		player.rotation.z = sin(time * 0.9) * 0.06
+		camera.position = Vector3(sin(time * 0.22) * 3.0, 3.4, 13.5)
+		camera.look_at(Vector3(0, 0.3, -20))
 		return
 
-	# Player movement with banking
+	var p: Dictionary = PLANES[selected_plane]
+	var move_rate := 6.5 * float(p.speed) * (1.0 + engine_level * 0.18)
 	var prev_x := player.position.x
-	player.position.x = lerpf(player.position.x, target_pos.x, delta * 6.5)
-	player.position.y = lerpf(player.position.y, target_pos.y, delta * 6.5)
+	player.position.x = lerpf(player.position.x, target_pos.x, delta * move_rate)
+	player.position.y = lerpf(player.position.y, target_pos.y, delta * move_rate)
 	var bank := clampf((prev_x - player.position.x) * 1.5, -0.85, 0.85)
 	player.rotation.z = lerpf(player.rotation.z, bank, delta * 7.0)
+	player.rotation.y = lerpf(player.rotation.y, clampf((target_pos.x - player.position.x) * 0.04, -0.35, 0.35), delta * 5.0)
 	player.rotation.x = lerpf(player.rotation.x, clampf((target_pos.y - player.position.y) * 0.06, -0.3, 0.3), delta * 5.0)
 
 	shake = maxf(0.0, shake - delta * 2.2)
@@ -462,83 +1074,117 @@ func _process(delta: float) -> void:
 		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
 	camera.look_at(Vector3(player.position.x * 0.7, player.position.y * 0.7 + 0.4, -30))
 
-	# Weapons
+	rapid_timer = maxf(0.0, rapid_timer - delta)
+	if shield_max > 0 and time - last_hit_time > 5.0 and shield_hp < shield_max:
+		shield_hp = minf(shield_max, shield_hp + delta * 5.0)
+		update_hud()
+
+	# Guns by level: 1=dual, 2=dual stronger, 3=quad, 4=quad + center cannon
 	shoot_timer -= delta
 	if shoot_timer <= 0:
-		shoot_timer = 0.13
-		fire_bullet(player.position + Vector3(-2.9, -0.1, -0.6), true)
-		fire_bullet(player.position + Vector3(2.9, -0.1, -0.6), true)
+		var interval := 0.15 - gun_level * 0.012
+		if rapid_timer > 0:
+			interval *= 0.5
+		shoot_timer = interval
+		var offsets: Array = [-2.9, 2.9]
+		if gun_level >= 3:
+			offsets = [-3.4, -1.4, 1.4, 3.4]
+		if gun_level >= 4:
+			offsets.append(0.0)
+		for off in offsets:
+			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true)
 		snd_shoot.play()
 	missile_timer -= delta
 	if missile_timer <= 0:
-		missile_timer = 2.6
-		fire_missile()
+		missile_timer = 3.4 - missile_level * 0.45
+		fire_missiles()
 
-	# Spawning / waves
+	# Spawning
 	spawn_timer -= delta
-	if spawn_timer <= 0 and boss.is_empty():
-		spawn_timer = maxf(0.85, 2.3 - wave * 0.18)
+	var boss_stage_waiting := mode == "campaign" and stage % 3 == 0 and stage_kills >= stage_target
+	if spawn_timer <= 0 and boss.is_empty() and not boss_stage_waiting:
+		var base := 2.3 - difficulty() * 0.35
+		spawn_timer = maxf(0.7, base)
 		spawn_enemy(false)
-		if wave >= 3 and randf() < 0.35:
+		if difficulty() > 1.6 and randf() < 0.4:
 			spawn_enemy(false)
 
 	# Enemies
 	for i in range(enemies.size() - 1, -1, -1):
 		var e: Dictionary = enemies[i]
 		var n: Node3D = e.node
+		if n.has_meta("rotor"):
+			n.get_meta("rotor").rotation.y += delta * 26.0
 		if e.boss:
 			if n.position.z < -62:
 				n.position.z += e.speed * delta
-			e.base_x = sin(time * 0.55) * 9.0
-			n.position.x = lerpf(n.position.x, e.base_x, delta * 1.6)
+			n.position.x = lerpf(n.position.x, sin(time * 0.55) * 9.0, delta * 1.6)
 			n.position.y = e.base_y + sin(time * 1.1) * 1.6
+		elif e.kind == "heli":
+			if n.position.z < -38:
+				n.position.z += e.speed * delta
+			else:
+				n.position.z += delta * 3.0
+			n.position.x = e.base_x + sin(time * 0.9 + e.phase) * 5.0
+			n.position.y = e.base_y + sin(time * 1.6 + e.phase) * 0.8
+		elif e.kind == "drone":
+			n.position.z += e.speed * delta
+			n.position.x = e.base_x + sin(time * 3.2 + e.phase) * 4.5
+			n.position.y = e.base_y + cos(time * 2.6 + e.phase) * 1.6
 		else:
 			n.position.z += e.speed * delta
 			n.position.x = e.base_x + sin(time * 1.7 + e.phase) * 3.2
 			n.position.y = e.base_y + cos(time * 1.3 + e.phase) * 1.1
-		n.rotation.z = sin(time * 1.7 + e.phase) * 0.35
+		n.rotation.z = sin(time * 1.7 + e.phase) * 0.3
 		e.shoot -= delta
-		if e.shoot <= 0 and n.position.z > -150 and n.position.z < -12:
-			e.shoot = randf_range(1.4, 2.8) / (1.6 if e.boss else 1.0)
-			fire_bullet(n.position + Vector3(-2.5, 0, 2), false)
-			fire_bullet(n.position + Vector3(2.5, 0, 2), false)
+		if e.shoot <= 0 and n.position.z > -150 and n.position.z < -12 and e.kind != "drone":
+			e.shoot = randf_range(1.4, 2.8) / difficulty()
 			if e.boss:
-				fire_bullet(n.position + Vector3(0, -0.5, 3), false)
+				e.shoot *= 0.6
+				for spread in [-14.0, 0.0, 14.0]:
+					fire_bullet(n.position + Vector3(spread * 0.18, -0.5, 3), false, Vector3(spread, 0, 62))
+			elif e.kind == "bomber":
+				for spread in [-9.0, 9.0]:
+					fire_bullet(n.position + Vector3(0, -0.5, 3), false, Vector3(spread, 0, 58))
+			else:
+				fire_bullet(n.position + Vector3(-2.5, 0, 2), false)
+				fire_bullet(n.position + Vector3(2.5, 0, 2), false)
 		if n.position.z > 16:
+			var was_boss: bool = e.boss
 			n.queue_free()
 			enemies.remove_at(i)
-			if e.boss:
+			if was_boss:
 				boss = {}
 				boss_bar.visible = false
 			damage_player(12.0)
 			continue
-		if n.position.distance_to(player.position) < (7.5 if e.boss else 3.6):
+		if n.position.distance_to(player.position) < e.radius + 1.2:
 			explode(n.position, e.boss)
+			var was_boss2: bool = e.boss
 			n.queue_free()
 			enemies.remove_at(i)
-			if e.boss:
+			if was_boss2:
 				boss = {}
 				boss_bar.visible = false
 			damage_player(26.0)
 
 	# Friendly bullets
+	var gun_damage := (0.8 + gun_level * 0.35) * float(p.damage)
 	for i in range(bullets.size() - 1, -1, -1):
 		var b: Dictionary = bullets[i]
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z < -190
 		if not dead:
 			for j in range(enemies.size() - 1, -1, -1):
-				var e: Dictionary = enemies[j]
-				var radius := 8.0 if e.boss else 3.4
-				if b.node.position.distance_to(e.node.position) < radius:
+				if b.node.position.distance_to(enemies[j].node.position) < enemies[j].radius:
 					dead = true
-					hit_enemy(j, 1.0)
+					hit_enemy(j, gun_damage)
 					break
 		if dead:
 			b.node.queue_free()
 			bullets.remove_at(i)
 
-	# Missiles home in
+	# Homing missiles
 	for i in range(missiles.size() - 1, -1, -1):
 		var m: Dictionary = missiles[i]
 		var target: Dictionary = m.target
@@ -557,7 +1203,7 @@ func _process(delta: float) -> void:
 			explode(m.node.position)
 			var idx := enemies.find(target)
 			if idx >= 0:
-				hit_enemy(idx, 6.0)
+				hit_enemy(idx, (4.0 + missile_level * 2.0) * float(p.damage))
 			m.node.queue_free()
 			missiles.remove_at(i)
 		elif m.node.position.z < -210:
@@ -571,32 +1217,21 @@ func _process(delta: float) -> void:
 		var dead: bool = b.node.position.z > 20
 		if not dead and b.node.position.distance_to(player.position) < 2.6:
 			dead = true
-			damage_player(7.0)
+			damage_player(7.0 * difficulty())
 		if dead:
 			b.node.queue_free()
 			enemy_bullets.remove_at(i)
 
-func hit_enemy(index: int, dmg: float) -> void:
-	if index < 0 or index >= enemies.size():
-		return
-	var e: Dictionary = enemies[index]
-	e.hp -= dmg
-	if e.boss:
-		boss_bar.value = clampf(e.hp / e.max_hp * 100.0, 0, 100)
-	if e.hp <= 0:
-		explode(e.node.position, e.boss)
-		score += 500 if e.boss else 100
-		kills += 1
-		e.node.queue_free()
-		enemies.remove_at(index)
-		if e.boss:
-			boss = {}
-			boss_bar.visible = false
-			health = minf(100.0, health + 35.0)
-			show_center("BOSS DESTROYED  +500")
-			get_tree().create_timer(1.6).timeout.connect(func() -> void:
-				if playing and not game_over: show_center(""))
-		elif kills % 10 == 0:
-			wave += 1
-			spawn_enemy(true)
-		update_hud()
+	# Powerups drift toward the player plane
+	for i in range(powerups.size() - 1, -1, -1):
+		var pu: Dictionary = powerups[i]
+		pu.node.position.z += delta * 30.0
+		pu.node.rotation.y += delta * 3.0
+		pu.node.rotation.x += delta * 1.6
+		if pu.node.position.distance_to(player.position) < 4.0:
+			collect_powerup(pu.kind)
+			pu.node.queue_free()
+			powerups.remove_at(i)
+		elif pu.node.position.z > 18:
+			pu.node.queue_free()
+			powerups.remove_at(i)
