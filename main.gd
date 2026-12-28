@@ -701,8 +701,26 @@ func apply_palette(n: int) -> void:
 func make_button(text: String, font_size := 30) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(460, 58)
-	b.add_theme_font_size_override("font_size", font_size)
+	b.custom_minimum_size = Vector2(460, 64)
+	b.add_theme_font_size_override("font_size", 30)
+	b.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.025, 0.07, 0.16, 0.82)
+	normal.border_color = Color(0.2, 0.65, 1.0, 0.9)
+	normal.set_border_width_all(2)
+	normal.set_corner_radius_all(14)
+	normal.content_margin_left = 18.0
+	normal.content_margin_right = 18.0
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.06, 0.18, 0.34, 0.94)
+	hover.border_color = Color(0.45, 0.85, 1.0, 1.0)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.1, 0.28, 0.48, 1.0)
+	pressed.border_color = Color(0.7, 0.95, 1.0, 1.0)
+	b.add_theme_stylebox_override("normal", normal)
+	b.add_theme_stylebox_override("hover", hover)
+	b.add_theme_stylebox_override("pressed", pressed)
+	b.add_theme_stylebox_override("focus", hover)
 	return b
 
 func make_title(text: String, size := 64) -> Label:
@@ -1337,8 +1355,30 @@ func spawn_enemy(is_boss := false) -> void:
 			if playing and not game_over: show_center(""))
 
 func explode(pos: Vector3, big := false) -> void:
+	var fireball := MeshInstance3D.new()
+	var fire_mesh := SphereMesh.new()
+	fire_mesh.radius = 1.0
+	fire_mesh.height = 2.0
+	fire_mesh.radial_segments = 16
+	fire_mesh.rings = 8
+	fireball.mesh = fire_mesh
+	var fire_mat := StandardMaterial3D.new()
+	fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fire_mat.albedo_color = Color(1.0, 0.42, 0.04, 0.9)
+	fire_mat.emission_enabled = true
+	fire_mat.emission = Color(1.0, 0.24, 0.02)
+	fire_mat.emission_energy_multiplier = 4.0
+	fireball.material_override = fire_mat
+	fireball.position = pos
+	fireball.scale = Vector3.ONE * (1.2 if big else 0.7)
+	add_child(fireball)
+	var fire_tween := create_tween().set_parallel(true)
+	fire_tween.tween_property(fireball, "scale", Vector3.ONE * (7.0 if big else 3.8), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	fire_tween.tween_property(fire_mat, "albedo_color", Color(0.3, 0.015, 0.005, 0.0), 0.55)
+	effects.append({"node": fireball, "ttl": 0.6})
 	var p := GPUParticles3D.new()
-	p.amount = 90 if big else 42
+	p.amount = 120 if big else 60
 	p.lifetime = 0.9
 	p.one_shot = true
 	p.explosiveness = 0.95
@@ -1350,38 +1390,87 @@ func explode(pos: Vector3, big := false) -> void:
 	pm.gravity = Vector3(0, -6, 0)
 	pm.scale_min = 0.25
 	pm.scale_max = 0.7 if big else 0.45
-	pm.color = Color(1.0, 0.55, 0.12)
+	var spark_gradient := Gradient.new()
+	spark_gradient.colors = PackedColorArray([Color(1.0, 0.72, 0.18, 1.0), Color(1.0, 0.3, 0.035, 0.9), Color(0.22, 0.008, 0.002, 0.0)])
+	var spark_ramp := GradientTexture1D.new()
+	spark_ramp.gradient = spark_gradient
+	pm.color_ramp = spark_ramp
 	p.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.55, 0.55)
-	quad.material = mat(Color(1.0, 0.6, 0.15), 2.2)
+	var spark_mat := mat(Color.WHITE, 2.8)
+	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spark_mat.vertex_color_use_as_albedo = true
+	spark_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	quad.material = spark_mat
 	p.draw_pass_1 = quad
 	p.position = pos
 	add_child(p)
 	p.emitting = true
 	effects.append({"node": p, "ttl": 1.4})
+	var shock_ring := MeshInstance3D.new()
+	var shock_torus := TorusMesh.new()
+	shock_torus.inner_radius = 0.86
+	shock_torus.outer_radius = 1.0
+	shock_torus.rings = 24
+	shock_torus.ring_segments = 8
+	shock_ring.mesh = shock_torus
+	var shock_mat := StandardMaterial3D.new()
+	shock_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shock_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shock_mat.albedo_color = Color(1.0, 0.55, 0.16, 0.75)
+	shock_mat.emission_enabled = true
+	shock_mat.emission = Color(1.0, 0.25, 0.03)
+	shock_mat.emission_energy_multiplier = 2.5
+	shock_ring.material_override = shock_mat
+	shock_ring.position = pos
+	shock_ring.scale = Vector3.ONE * 0.3
+	add_child(shock_ring)
+	var shock_tween := create_tween().set_parallel(true)
+	shock_tween.tween_property(shock_ring, "scale", Vector3.ONE * (14.0 if big else 8.0), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	shock_tween.tween_property(shock_mat, "albedo_color:a", 0.0, 0.55)
+	effects.append({"node": shock_ring, "ttl": 0.6})
 	var flash := OmniLight3D.new()
 	flash.light_color = Color(1.0, 0.6, 0.2)
-	flash.light_energy = 6.0
-	flash.omni_range = 22.0
+	flash.light_energy = 16.0 if big else 11.0
+	flash.omni_range = 42.0 if big else 30.0
 	flash.position = pos
 	add_child(flash)
-	effects.append({"node": flash, "ttl": 0.28})
+	create_tween().tween_property(flash, "light_energy", 0.0, 0.32)
+	effects.append({"node": flash, "ttl": 0.34})
 	var smoke := GPUParticles3D.new()
-	smoke.amount = 10
-	smoke.lifetime = 1.3
+	smoke.amount = 24 if big else 14
+	smoke.lifetime = 2.0 if big else 1.6
 	smoke.one_shot = true
 	smoke.explosiveness = 0.9
 	var sm := ParticleProcessMaterial.new()
 	sm.direction = Vector3(0, 1, 0)
 	sm.spread = 60.0
-	sm.initial_velocity_min = 1.5
-	sm.initial_velocity_max = 3.5
-	sm.gravity = Vector3(0, 1.2, 0)
+	sm.initial_velocity_min = 0.8
+	sm.initial_velocity_max = 2.2
+	sm.gravity = Vector3(0, 0.45, 0)
 	sm.scale_min = 0.8
 	sm.scale_max = 1.6
-	sm.color = Color(0.35, 0.35, 0.35, 0.7)
+	sm.color = Color(0.12, 0.12, 0.12, 0.65)
+	var smoke_gradient := Gradient.new()
+	smoke_gradient.colors = PackedColorArray([Color(0.16, 0.16, 0.16, 0.65), Color(0.07, 0.07, 0.07, 0.0)])
+	var smoke_ramp := GradientTexture1D.new()
+	smoke_ramp.gradient = smoke_gradient
+	sm.color_ramp = smoke_ramp
 	smoke.process_material = sm
+	var smoke_quad := QuadMesh.new()
+	smoke_quad.size = Vector2(2.0, 2.0)
+	var smoke_mat := StandardMaterial3D.new()
+	smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke_mat.vertex_color_use_as_albedo = true
+	smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smoke_quad.material = smoke_mat
+	smoke.draw_pass_1 = smoke_quad
+	smoke.position = pos
+	add_child(smoke)
+	smoke.emitting = true
+	effects.append({"node": smoke, "ttl": 2.2})
 	var smquad := QuadMesh.new()
 	smquad.size = Vector2(1.1, 1.1)
 	smquad.material = mat(Color(0.35, 0.35, 0.35, 0.5), 0.0)
@@ -1440,8 +1529,8 @@ func explode(pos: Vector3, big := false) -> void:
 func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
 	var node := Node3D.new()
 	var color := Color(1.0, 0.85, 0.25) if friendly else Color(1.0, 0.2, 0.25)
-	cylinder(node, 0.07, 0.07, 1.7, Vector3.ZERO, mat(color, 3.0), Vector3(deg_to_rad(90), 0, 0))
-	sphere(node, 0.16, Vector3(0, 0, -0.8 if friendly else 0.8), mat(color, 3.5))
+	cylinder(node, 0.045, 0.045, 2.6, Vector3.ZERO, mat(color, 3.2), Vector3(deg_to_rad(90), 0, 0))
+	sphere(node, 0.11, Vector3(0, 0, -1.15 if friendly else 1.15), mat(color, 3.2))
 	node.position = from
 	add_child(node)
 	if vel == Vector3.ZERO:
@@ -1558,9 +1647,30 @@ func collect_powerup(kind: String) -> void:
 		if playing and not game_over: show_center(""))
 	update_hud()
 
+var dmg_overlay: ColorRect
+var dmg_tween: Tween
+
+func build_damage_overlay() -> void:
+	if is_instance_valid(dmg_overlay):
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 4
+	add_child(layer)
+	dmg_overlay = ColorRect.new()
+	dmg_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dmg_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dmg_overlay.color = Color(0.8, 0.0, 0.0, 0.0)
+	layer.add_child(dmg_overlay)
+
 func damage_player(amount: float) -> void:
 	if game_over or not playing:
 		return
+	build_damage_overlay()
+	dmg_overlay.color.a = 0.28
+	if dmg_tween and dmg_tween.is_valid():
+		dmg_tween.kill()
+	dmg_tween = create_tween()
+	dmg_tween.tween_property(dmg_overlay, "color:a", 0.0, 0.65)
 	last_hit_time = time
 	if shield_hp > 0:
 		var absorbed := minf(shield_hp, amount)
