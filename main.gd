@@ -57,6 +57,7 @@ var lock_ring_mat: StandardMaterial3D
 var lead_label: Label
 
 var enemies: Array = []
+var wrecks: Array = []
 var bullets: Array = []
 var enemy_bullets: Array = []
 var missiles: Array = []
@@ -930,9 +931,12 @@ func update_hud() -> void:
 func clear_entities() -> void:
 	for e in enemies:
 		e.node.queue_free()
+	for w in wrecks:
+		w.node.queue_free()
 	for b in bullets + enemy_bullets + missiles + powerups:
 		b.node.queue_free()
 	enemies.clear(); bullets.clear(); enemy_bullets.clear(); missiles.clear(); powerups.clear()
+	wrecks.clear()
 	for m in enemy_missiles:
 		m.node.queue_free()
 	for f in flares:
@@ -1398,7 +1402,33 @@ func hit_enemy(index: int, dmg: float) -> void:
 	if randf() < 0.16 and not e.boss:
 		drop_powerup(e.node.position)
 	var was_boss: bool = e.boss
-	e.node.queue_free()
+	var spawn_wreck: bool = (not was_boss) and (randf() < 0.70)
+	if spawn_wreck:
+		var wvel: Vector3 = e.vel if e.has("vel") else Vector3(0.0, 0.0, e.speed)
+		var wreck_dict: Dictionary = {
+			"node": e.node,
+			"vel": wvel,
+			"spin": Vector3(randf_range(-2.2,2.2), randf_range(-2.2,2.2), randf_range(-2.2,2.2)),
+			"ttl": 4.0
+		}
+		wrecks.append(wreck_dict)
+		add_trail(e.node, Vector3.ZERO, Color(1.0, 0.45, 0.12, 0.7), 18, 3.0, 0.55)
+		# spawn 3 small dark debris boxes
+		for _d in range(3):
+			var debris_node := Node3D.new()
+			box(debris_node, Vector3(0.7, 0.25, 1.1), Vector3.ZERO, mat(Color(0.18, 0.16, 0.15), 0.0, 0.3, 0.8))
+			debris_node.position = e.node.position
+			add_child(debris_node)
+			var dvel: Vector3 = wvel + Vector3(randf_range(-4,4), randf_range(-5,5), randf_range(-3,3))
+			var debris_dict: Dictionary = {
+				"node": debris_node,
+				"vel": dvel,
+				"spin": Vector3(randf_range(-5,5), randf_range(-5,5), randf_range(-5,5)),
+				"ttl": 2.2
+			}
+			wrecks.append(debris_dict)
+	else:
+		e.node.queue_free()
 	enemies.remove_at(index)
 	if was_boss:
 		boss = {}
@@ -1666,27 +1696,96 @@ func _process(delta: float) -> void:
 		var n: Node3D = e.node
 		if n.has_meta("rotor"):
 			n.get_meta("rotor").rotation.y += delta * 26.0
-		if e.boss:
-			if n.position.z < -62:
-				n.position.z += e.speed * delta
-			n.position.x = lerpf(n.position.x, sin(time * 0.55) * 9.0, delta * 1.6)
-			n.position.y = e.base_y + sin(time * 1.1) * 1.6
-		elif e.kind == "heli":
-			if n.position.z < -38:
-				n.position.z += e.speed * delta
+		# Lazy init enemy physics state
+		if not e.has("vel"):
+			e.vel = Vector3(0.0, 0.0, e.speed)
+			e.bank = 0.0
+			e.evade_timer = 0.0
+			e.evade_dir = 1.0
+			if not e.boss:
+				e.formation = Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5))
 			else:
-				n.position.z += delta * 3.0
-			n.position.x = e.base_x + sin(time * 0.9 + e.phase) * 5.0
-			n.position.y = e.base_y + sin(time * 1.6 + e.phase) * 0.8
+				e.formation = Vector2.ZERO
+		var e_accel: float = 30.0
+		match e.kind:
+			"drone": e_accel = 90.0
+			"jet": e_accel = 55.0
+			"heli": e_accel = 40.0
+			"bomber": e_accel = 30.0
+		if e.boss:
+			e_accel = 35.0
+		var desired_pos: Vector3
+		if e.boss:
+			var px: float = sin(time * 0.55) * 9.0
+			var py: float = e.base_y + sin(time * 1.1) * 1.6
+			var pz: float = n.position.z
+			if pz < -62:
+				pz += e.speed * delta
+			desired_pos = Vector3(px + e.formation.x, py + e.formation.y, pz)
+		elif e.kind == "heli":
+			var pz: float = n.position.z
+			if pz < -38:
+				pz += e.speed * delta
+			else:
+				pz += delta * 3.0
+			var px: float = e.base_x + sin(time * 0.9 + e.phase) * 5.0
+			var py: float = e.base_y + sin(time * 1.6 + e.phase) * 0.8
+			desired_pos = Vector3(px + e.formation.x, py + e.formation.y, pz)
 		elif e.kind == "drone":
-			n.position.z += e.speed * delta
-			n.position.x = e.base_x + sin(time * 3.2 + e.phase) * 4.5
-			n.position.y = e.base_y + cos(time * 2.6 + e.phase) * 1.6
+			var pz: float = n.position.z + e.speed * delta
+			var px: float = e.base_x + sin(time * 3.2 + e.phase) * 4.5
+			var py: float = e.base_y + cos(time * 2.6 + e.phase) * 1.6
+			desired_pos = Vector3(px + e.formation.x, py + e.formation.y, pz)
 		else:
-			n.position.z += e.speed * delta
-			n.position.x = e.base_x + sin(time * 1.7 + e.phase) * 3.2
-			n.position.y = e.base_y + cos(time * 1.3 + e.phase) * 1.1
-		n.rotation.z = sin(time * 1.7 + e.phase) * 0.3
+			var pz: float = n.position.z + e.speed * delta
+			var px: float = e.base_x + sin(time * 1.7 + e.phase) * 3.2
+			var py: float = e.base_y + cos(time * 1.3 + e.phase) * 1.1
+			desired_pos = Vector3(px + e.formation.x, py + e.formation.y, pz)
+		# Evasion
+		var evade_active: bool = false
+		if (e == lock_target and lock_progress > 0.55) or (e.hp < e.max_hp * 0.35):
+			e.evade_timer -= delta
+			if e.evade_timer <= 0.0:
+				e.evade_timer = randf_range(0.7, 1.4)
+				e.evade_dir = sign(randf() - 0.5)
+				if e.evade_dir == 0.0:
+					e.evade_dir = 1.0
+			evade_active = true
+			var evade_amp: float = 5.0 if e.boss else 10.0
+			desired_pos.x += e.evade_dir * evade_amp
+			desired_pos.y += sin(time * 6.0 + e.phase) * 3.0
+			e_accel *= 1.8
+		# Separation from nearby enemies
+		for j in range(enemies.size()):
+			if j == i:
+				continue
+			var oe: Dictionary = enemies[j]
+			var on: Node3D = oe.node
+			var diff: Vector3 = n.position - on.position
+			var sep_dist: float = diff.length()
+			if sep_dist > 0.0 and sep_dist < 7.0:
+				desired_pos += diff.normalized() * (7.0 - sep_dist) * 0.45
+		# Steering velocity
+		var desired_vel: Vector3 = (desired_pos - n.position) * 1.6
+		var max_speed: float = e.speed * 1.25
+		if desired_vel.length() > max_speed:
+			desired_vel = desired_vel.normalized() * max_speed
+		# Keep z forward progress for non-hover
+		var is_hover: bool = (e.boss and n.position.z >= -62.0) or (e.kind == "heli" and n.position.z >= -38.0)
+		if not is_hover:
+			var min_z_vel: float = e.speed * 0.55
+			if desired_vel.z < min_z_vel:
+				desired_vel.z = min_z_vel
+		e.vel = e.vel.move_toward(desired_vel, e_accel * delta)
+		n.position += e.vel * delta
+		# Banking + pitch
+		var target_bank: float = clampf(-e.vel.x * 0.045, -0.95, 0.95)
+		e.bank = lerpf(e.bank, target_bank, delta * 6.0)
+		if evade_active:
+			e.bank = clampf(e.bank + e.evade_dir * 0.22, -0.95, 0.95)
+		n.rotation.z = e.bank
+		var target_pitch: float = clampf(-e.vel.y * 0.03, -0.4, 0.4)
+		n.rotation.x = lerpf(n.rotation.x, target_pitch, delta * 6.0)
 		e.shoot -= delta
 		if e.shoot <= 0 and n.position.z > -150 and n.position.z < -12 and e.kind != "drone":
 			e.shoot = randf_range(1.4, 2.8) / difficulty()
@@ -1759,7 +1858,10 @@ func _process(delta: float) -> void:
 			if was_boss2:
 				boss = {}
 				boss_bar.visible = false
-			damage_player(26.0)
+			var coll_dmg: float = clampf((e.speed + airspeed) * 0.22, 10.0, 34.0)
+			damage_player(coll_dmg)
+			var push_dir: float = signf(player.position.x - n.position.x)
+			player_vel.x += push_dir * 8.0
 
 	# Friendly bullets
 	var gun_damage := (0.8 + gun_level * 0.35) * float(p.damage)
@@ -1815,6 +1917,24 @@ func _process(delta: float) -> void:
 			missiles.remove_at(i)
 
 	# Enemy bullets
+	# Wreck physics update
+	for wi in range(wrecks.size() - 1, -1, -1):
+		var w: Dictionary = wrecks[wi]
+		var wn: Node3D = w.node
+		w.vel.y -= 22.0 * delta
+		var drag: float = pow(0.4, delta)
+		w.vel *= drag
+		wn.position += w.vel * delta
+		wn.rotation += w.spin * delta
+		w.ttl -= delta
+		if wn.position.y <= -13.0:
+			explode(wn.position, true)
+			wn.queue_free()
+			wrecks.remove_at(wi)
+			continue
+		if w.ttl <= 0.0:
+			wn.queue_free()
+			wrecks.remove_at(wi)
 	for i in range(enemy_bullets.size() - 1, -1, -1):
 		var b: Dictionary = enemy_bullets[i]
 		b.vel.y -= 3.5 * delta
