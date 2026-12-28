@@ -1,0 +1,20 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import assets
+        run: godot --headless --verbose --editor --quit || true
+      - name: Export Android debug APK
+        run: |
+          mkdir -p build
+          godot --headless --verbose --export-debug "Android" "$PWD/build/sky-war-3d.apk"
+          ls -la build/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sky-war-3d-apk
+          path: build/sky-war-3d.apk
