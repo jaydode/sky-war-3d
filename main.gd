@@ -57,6 +57,15 @@ var lock_ring_mat: StandardMaterial3D
 var lead_label: Label
 
 var enemies: Array = []
+var wind: Vector2
+var wind_target: Vector2
+var wind_timer: float
+var in_cloud: bool
+var cloud_overlay: ColorRect
+var pullup_label: Label
+var crash_cooldown: float
+var was_fast: bool
+var speed_lines: GPUParticles3D
 var wrecks: Array = []
 var bullets: Array = []
 var enemy_bullets: Array = []
@@ -701,6 +710,23 @@ func build_ui() -> void:
 	flight_label.position = Vector2(16, -40)
 	flight_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(flight_label)
+	cloud_overlay = ColorRect.new()
+	cloud_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cloud_overlay.color = Color(1,1,1,0)
+	cloud_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(cloud_overlay)
+	pullup_label = Label.new()
+	pullup_label.text = "PULL UP"
+	pullup_label.add_theme_font_size_override("font_size", 24)
+	pullup_label.add_theme_color_override("font_color", Color.RED)
+	pullup_label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	pullup_label.add_theme_constant_override("shadow_offset_x",2)
+	pullup_label.add_theme_constant_override("shadow_offset_y",2)
+	pullup_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	pullup_label.position = Vector2(0, -70)
+	pullup_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pullup_label.visible = false
+	hud.add_child(pullup_label)
 	flare_btn = Button.new()
 	flare_btn.text = "FLARES"
 	flare_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -1011,6 +1037,31 @@ func start_run(run_mode: String, stage_num: int) -> void:
 	lock_target = {}
 	lock_progress = 0.0
 	was_locked = false
+	wind = Vector2.ZERO
+	wind_target = Vector2.ZERO
+	wind_timer = randf_range(6.0,11.0)
+	in_cloud = false
+	crash_cooldown = 0.0
+	was_fast = false
+	if cloud_overlay:
+		cloud_overlay.color.a = 0.0
+	if speed_lines == null:
+		speed_lines = GPUParticles3D.new()
+		speed_lines.amount = 40
+		speed_lines.lifetime = 0.35
+		speed_lines.local_coords = false
+		speed_lines.direction = Vector3(0,0,1)
+		speed_lines.initial_velocity_min = 60.0
+		speed_lines.initial_velocity_max = 60.0
+		var sl_mat := StandardMaterial3D.new()
+		sl_mat.albedo_color = Color(1,1,1,0.35)
+		sl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var sl_mesh := QuadMesh.new()
+		sl_mesh.size = Vector2(0.15, 1.8)
+		sl_mesh.material = sl_mat
+		speed_lines.draw_pass_1 = sl_mesh
+		speed_lines.emitting = false
+		add_child(speed_lines)
 	if is_instance_valid(lock_ring):
 		lock_ring.visible = false
 	if is_instance_valid(lead_label):
@@ -1459,6 +1510,83 @@ func hit_enemy(index: int, dmg: float) -> void:
 			spawn_enemy(true)
 	update_hud()
 
+func update_world_physics(delta: float) -> void:
+	# Wind update
+	wind_timer -= delta
+	if wind_timer <= 0.0:
+		wind_timer = randf_range(6.0, 11.0)
+		wind_target = Vector2(randf_range(-3.5,3.5), randf_range(-1.0,1.0))
+	wind = wind.lerp(wind_target, delta * 0.25)
+	player_vel += wind * delta * 0.55
+
+	# Cloud proximity / turbulence
+	in_cloud = false
+	var pp := player.position
+	for c in clouds:
+		if pp.distance_to(c.position) < 9.0:
+			in_cloud = true
+			break
+	if in_cloud:
+		shake = maxf(shake, 0.22)
+		airspeed = lerpf(airspeed, 26.0, delta * 1.4)
+		lock_progress = maxf(lock_progress - delta * 1.6, 0.0)
+		if lock_progress < 0.4:
+			lock_target = {}
+	cloud_overlay.color.a = lerpf(cloud_overlay.color.a, 0.55 if in_cloud else 0.0, delta * 3.0)
+
+	# Pullup warning
+	pullup_label.visible = player.position.y < -7.2
+
+	# Ground / island collision + cushion
+	crash_cooldown = maxf(crash_cooldown - delta, 0.0)
+	var hit_ground := false
+	if player.position.y <= -8.0 and player_vel.y < -6.0:
+		hit_ground = true
+	for isl in islands:
+		var dx: float = player.position.x - isl.position.x
+		var dz: float = player.position.z - isl.position.z
+		if absf(dx) < 8.0 and dz > -6.0 and dz < 6.0 and player.position.y < -6.5:
+			hit_ground = true
+			break
+	if hit_ground and crash_cooldown <= 0.0:
+		crash_cooldown = 1.5
+		damage_player(30)
+		player_vel.y = absf(player_vel.y) * 0.5
+		shake = 1.0
+	if player.position.y < -5.5 and not stalled:
+		player_vel.y += 6.0 * delta
+
+	# Altitude ceiling thin air bleed
+	if player.position.y > 9.5:
+		airspeed = lerpf(airspeed, 24.0, delta * 0.8)
+		shake = maxf(shake, 0.08)
+
+	# Speed lines
+	if speed_lines:
+		speed_lines.global_position = player.position
+		speed_lines.emitting = airspeed > 46.0
+
+	# Sonic ring crossing 52 upward
+	if airspeed > 52.0 and not was_fast:
+		was_fast = true
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.6
+		tm.outer_radius = 0.9
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(1,1,1,0.7)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tm.material = mat
+		ring.mesh = tm
+		ring.global_position = player.position
+		add_child(ring)
+		var tw := create_tween()
+		tw.tween_property(ring, "scale", Vector3(9,9,9), 0.6)
+		tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.6)
+		effects.append({"node": ring, "ttl": 0.6})
+	elif airspeed < 48.0:
+		was_fast = false
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not playing or paused:
 		return
@@ -1482,6 +1610,7 @@ func _process(delta: float) -> void:
 	stream_speed = airspeed if playing else 34.0
 	for c in clouds:
 		c.position.z += delta * stream_speed
+		c.position.x += wind.x * delta * 0.8
 		if c.position.z > 35:
 			c.position.z = -420
 			c.position.x = randf_range(-80, 80)
@@ -1606,6 +1735,7 @@ func _process(delta: float) -> void:
 	camera.position = Vector3(player.position.x * 0.45 + randf_range(-shake, shake) * 0.35,
 		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
 	camera.look_at(Vector3(player.position.x * 0.7, player.position.y * 0.7 + 0.4, -30))
+	update_world_physics(delta)
 	var fov_target := 68.0 + (airspeed - 34.0) * 0.35 + clampf(absf(bank_smooth) * 11.0, 0.0, 9.0)
 	if high_g:
 		fov_target -= 4.0
@@ -1616,7 +1746,10 @@ func _process(delta: float) -> void:
 		for flame in player.get_meta("flames"):
 			flame.scale = Vector3(1.0, pulse, 1.0)
 	if flight_label:
-		flight_label.text = "SPD %d  ALT %d  G %.1f" % [int(airspeed), int((player.position.y + 14.0) * 18.0), g_force]
+		var w_arrow := "-"
+		if wind.x > 0.15: w_arrow = ">"
+		elif wind.x < -0.15: w_arrow = "<"
+		flight_label.text = "SPD %d  ALT %d  G %.1f  WIND %s%d" % [int(airspeed), int((player.position.y + 14.0) * 18.0), g_force, w_arrow, int(absf(wind.x))]
 	smoke_timer -= delta
 	if health < max_health * 0.35 and smoke_timer <= 0:
 		smoke_timer = 0.16
@@ -1868,6 +2001,7 @@ func _process(delta: float) -> void:
 	for i in range(bullets.size() - 1, -1, -1):
 		var b: Dictionary = bullets[i]
 		b.vel.y -= 3.5 * delta
+		b.vel.x += wind.x * delta * 0.35
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z < -190
 		if not dead:
