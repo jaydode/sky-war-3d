@@ -22,3 +22,9 @@
 - Enemy homing missiles with MISSILE ALERT; FLARES decoys; break-turn/roll evasion
 - Enemy steering/banking/evasion/separation; burning wrecks + debris fall with gravity
 - Wind, cloud turbulence/whiteout/lock-break, ground effect, island/ocean crash, PULL UP warning, speed lines, sonic ring
+
+## v4.0 — Graphics update
+- Real CC0 aircraft models (mint.gg): player fighter, enemy jet/drone/heli, dropship bomber/boss
+- ACES tonemap, glow, color adjustment, sky curves, sun shadows
+- Layered islands, puffy clouds, snow-cap mountains, ocean foam shader
+- Layered explosions (fireball/smoke/sparks/shockwave), tracers, rounded UI, damage vignette

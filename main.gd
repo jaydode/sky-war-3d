@@ -421,6 +421,10 @@ func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: flo
 	quad.size = Vector2(size, size)
 	var quad_mat := mat(color, 0.0, 0.0, 1.0)
 	quad_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	quad_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	quad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad_mat.vertex_color_use_as_albedo = true
+	quad_mat.albedo_color = Color(1, 1, 1, 1)
 	quad.material = quad_mat
 	p.draw_pass_1 = quad
 	p.position = pos
@@ -535,20 +539,20 @@ func _ready() -> void:
 	env_ref.set("glow_levels/3", 0.9)
 	env_ref.set("glow_levels/5", 0.5)
 	env_ref.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_ref.tonemap_exposure = 1.05
+	env_ref.tonemap_exposure = 0.92
 	env_ref.tonemap_white = 6.0
 	env_ref.adjustment_enabled = true
 	env_ref.adjustment_brightness = 1.0
 	env_ref.adjustment_contrast = 1.08
 	env_ref.adjustment_saturation = 1.18
-	env_ref.ambient_light_energy = 0.75
+	env_ref.ambient_light_energy = 0.55
 	env_ref.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var we := WorldEnvironment.new()
 	we.environment = env_ref
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -35, 0)
-	sun.light_energy = 1.9
+	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 260.0
 	sun.shadow_blur = 1.2
@@ -643,7 +647,7 @@ func build_player() -> void:
 		player = make_heli(p.color, p.accent)
 		player_rotor = player.get_meta("rotor")
 	else:
-		var tint := Color(1, 1, 1)
+		var tint := Color(0.8, 0.85, 0.92)
 		var length := 6.2
 		if selected_plane == 1:
 			tint = Color(0.45, 0.48, 0.58)
@@ -669,7 +673,7 @@ func apply_palette(n: int) -> void:
 			sky_mat.sky_top_color = Color(0.07, 0.3, 0.76)
 			sky_mat.sky_horizon_color = Color(0.9, 0.88, 0.82)
 			sun.light_color = Color(1, 0.98, 0.92)
-			sun.light_energy = 1.6
+			sun.light_energy = 1.25
 			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.28, 0.52))
 		1:
 			sky_mat.sky_top_color = Color(0.35, 0.25, 0.65)
