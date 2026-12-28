@@ -15,3 +15,10 @@
 أعداء متنوعون: مقاتلات، درونات سريعة، قاذفات ثقيلة، هليكوبترات معادية، وزعماء. مكافآت تسقط أثناء القتال: إصلاح، درع، إطلاق سريع، عملات.
 
 التحكم: اسحب بإصبعك لتحريك الطائرة، والتصويب تلقائي. الـAPK بينبنى بـ GitHub Actions.
+
+## v3.0 — Physics update
+- Flight model: velocity/inertia, BOOST/BRAKE throttle, high-G turn (both), stall, barrel roll (ROLL), SPD/ALT/G/wind HUD
+- Lock-on reticle + lead pipper; player missiles need lock, proportional-navigation guidance with turn limit
+- Enemy homing missiles with MISSILE ALERT; FLARES decoys; break-turn/roll evasion
+- Enemy steering/banking/evasion/separation; burning wrecks + debris fall with gravity
+- Wind, cloud turbulence/whiteout/lock-break, ground effect, island/ocean crash, PULL UP warning, speed lines, sonic ring
