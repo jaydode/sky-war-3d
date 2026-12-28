@@ -209,6 +209,91 @@ func cylinder(parent: Node3D, r_top: float, r_bottom: float, height: float, pos:
 	parent.add_child(mi)
 	return mi
 
+const MODEL_PATHS := {
+	"modern-fighter-jet": "res://assets/models/modern-fighter-jet.glb",
+	"low-poly-fighter-jet": "res://assets/models/low-poly-fighter-jet.glb",
+	"vtol-fixed-wing-drone": "res://assets/models/vtol-fixed-wing-drone.glb",
+	"sci-fi-dropship": "res://assets/models/sci-fi-dropship.glb",
+	"cartoon-toy-helicopter": "res://assets/models/cartoon-toy-helicopter.glb",
+}
+
+var model_cache: Dictionary = {}
+
+func load_model(model_name: String) -> PackedScene:
+	if model_cache.has(model_name):
+		return model_cache[model_name] as PackedScene
+	var path: String = MODEL_PATHS.get(model_name, "")
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var scene := ResourceLoader.load(path) as PackedScene
+	if scene:
+		model_cache[model_name] = scene
+	return scene
+
+func _tint_aircraft_meshes(node: Node, tint: Color) -> void:
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			var mesh_instance := child as MeshInstance3D
+			var base_material: Material = mesh_instance.material_override
+			if base_material:
+				var tinted := base_material.duplicate() as StandardMaterial3D
+				if tinted:
+					tinted.albedo_color = tint
+					mesh_instance.material_override = tinted
+			else:
+				for surface in mesh_instance.get_surface_override_material_count():
+					var surface_material := mesh_instance.get_active_material(surface)
+					if surface_material is StandardMaterial3D:
+						var tinted := surface_material.duplicate() as StandardMaterial3D
+						if tinted:
+							tinted.albedo_color = tint
+							mesh_instance.set_surface_override_material(surface, tinted)
+		_tint_aircraft_meshes(child, tint)
+
+func make_model_aircraft(model_name: String, tint: Color, target_length: float, nose_plus_z: bool, for_player: bool) -> Node3D:
+	var scene := load_model(model_name)
+	if scene == null:
+		var fallback := make_jet(tint, Color.WHITE, target_length / 5.0)
+		if not for_player:
+			fallback.rotation.y = PI
+		return fallback
+	var aircraft := scene.instantiate() as Node3D
+	if aircraft == null:
+		return make_jet(tint, Color.WHITE, target_length / 5.0)
+	var wrapper := Node3D.new()
+	var model_scale := target_length / 1.9
+	aircraft.scale = Vector3.ONE * model_scale
+	if for_player and nose_plus_z:
+		aircraft.rotation.y = PI
+	elif not for_player and not nose_plus_z:
+		aircraft.rotation.y = PI
+	_tint_aircraft_meshes(aircraft, tint)
+	wrapper.add_child(aircraft)
+	if model_name == "cartoon-toy-helicopter":
+		return wrapper
+	var s := target_length / 5.0
+	var rear := target_length * (0.48 if for_player else -0.48)
+	var flames: Array = []
+	for sx in [-0.42, 0.42]:
+		var flame := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.05 * s
+		cone.bottom_radius = 0.28 * s
+		cone.height = 1.7 * s
+		cone.material = mat(Color(1.0, 0.55, 0.1, 0.85), 3.0)
+		flame.mesh = cone
+		flame.position = Vector3(sx * s, -0.12 * s, rear)
+		flame.rotation.x = deg_to_rad(90 if for_player else -90)
+		wrapper.add_child(flame)
+		flames.append(flame)
+	wrapper.set_meta("flames", flames)
+	for sx in [-1.0, 1.0]:
+		sphere(wrapper, 0.13 * s, Vector3(sx * target_length * 0.42, 0, 0), mat(Color(1, 0.15, 0.15) if sx < 0 else Color(0.15, 1, 0.3), 2.5))
+	if for_player:
+		for sx in [-1.0, 1.0]:
+			add_trail(wrapper, Vector3(sx * target_length * 0.42, 0, 0), Color(1, 1, 1, 0.45), 14, 5.0, 0.3)
+	return wrapper
+
 func make_jet(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 	var jet := Node3D.new()
 	var body := mat(body_color, 0.0, 0.65, 0.35)
@@ -500,7 +585,14 @@ func build_player() -> void:
 		player = make_heli(p.color, p.accent)
 		player_rotor = player.get_meta("rotor")
 	else:
-		player = make_jet(p.color, p.accent, 1.25 if selected_plane == 2 else 1.0)
+		var tint := Color(1, 1, 1)
+		var length := 6.2
+		if selected_plane == 1:
+			tint = Color(0.45, 0.48, 0.58)
+		elif selected_plane == 2:
+			tint = Color(0.62, 0.68, 0.55)
+			length = 7.6
+		player = make_model_aircraft("modern-fighter-jet", tint, length, true, true)
 		player_rotor = null
 	player.position = Vector3.ZERO
 	add_child(player)
@@ -1050,9 +1142,15 @@ func start_run(run_mode: String, stage_num: int) -> void:
 		speed_lines.amount = 40
 		speed_lines.lifetime = 0.35
 		speed_lines.local_coords = false
-		speed_lines.direction = Vector3(0,0,1)
-		speed_lines.initial_velocity_min = 60.0
-		speed_lines.initial_velocity_max = 60.0
+		var sl_pm := ParticleProcessMaterial.new()
+		sl_pm.direction = Vector3(0, 0, 1)
+		sl_pm.spread = 4.0
+		sl_pm.initial_velocity_min = 55.0
+		sl_pm.initial_velocity_max = 70.0
+		sl_pm.gravity = Vector3.ZERO
+		sl_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		sl_pm.emission_box_extents = Vector3(9, 5, 2)
+		speed_lines.process_material = sl_pm
 		var sl_mat := StandardMaterial3D.new()
 		sl_mat.albedo_color = Color(1,1,1,0.35)
 		sl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1117,7 +1215,7 @@ func spawn_enemy(is_boss := false) -> void:
 	if is_boss:
 		kind = "boss"
 		var final_boss := mode == "campaign" and stage == TOTAL_STAGES
-		node = make_jet(Color(0.3, 0.1, 0.12), Color(1.0, 0.2, 0.08), 2.6 if final_boss else 1.9)
+		node = make_model_aircraft("sci-fi-dropship", Color(0.72, 0.6, 0.62), 19.0 if final_boss else 15.0, false, false)
 		hp = (150.0 if final_boss else 65.0) * diff
 		speed = 24.0
 		radius = 8.5
@@ -1129,28 +1227,33 @@ func spawn_enemy(is_boss := false) -> void:
 		var heli_chance := 0.16 if diff > 1.3 else 0.0
 		if roll < drone_chance:
 			kind = "drone"
-			node = make_drone()
+			node = make_model_aircraft("vtol-fixed-wing-drone", Color.WHITE, 4.2, true, false)
 			hp = 1.5
 			speed = randf_range(52, 66)
 			radius = 2.2
 			reward = 60
 		elif roll < drone_chance + bomber_chance:
 			kind = "bomber"
-			node = make_jet(Color(0.35, 0.3, 0.22), Color(1.0, 0.45, 0.1), 1.55)
+			node = make_model_aircraft("sci-fi-dropship", Color(0.95, 0.8, 0.7), 9.5, false, false)
 			hp = 16.0 * diff
 			speed = 21.0
 			radius = 5.6
 			reward = 250
 		elif roll < drone_chance + bomber_chance + heli_chance:
 			kind = "heli"
-			node = make_heli(Color(0.4, 0.18, 0.15), Color(1.0, 0.3, 0.1), 0.95)
+			node = make_model_aircraft("cartoon-toy-helicopter", Color(0.42, 0.45, 0.38), 5.2, true, false)
+			var rotor := Node3D.new()
+			rotor.position = Vector3(0, 1.65, 0)
+			node.add_child(rotor)
+			box(rotor, Vector3(5.0, 0.05, 0.18), Vector3.ZERO, mat(Color(0.08, 0.09, 0.1), 0.0, 0.5, 0.4))
+			box(rotor, Vector3(0.18, 0.05, 5.0), Vector3.ZERO, mat(Color(0.08, 0.09, 0.1), 0.0, 0.5, 0.4))
+			node.set_meta("rotor", rotor)
 			hp = 9.0 * diff
 			speed = 25.0
 			radius = 4.2
 			reward = 200
 		else:
-			node = make_jet(Color(0.45, 0.16, 0.16), Color(1.0, 0.25, 0.1))
-	node.rotation.y = PI
+			node = make_model_aircraft("low-poly-fighter-jet", Color(1.0, 0.72, 0.68), 5.6, true, false)
 	var x := 0.0 if is_boss else randf_range(-14, 14)
 	var y := randf_range(-3, 8)
 	node.position = Vector3(x, y, -170)
