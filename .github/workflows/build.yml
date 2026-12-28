@@ -9,6 +9,12 @@ jobs:
         HOME: /root
     steps:
       - uses: actions/checkout@v4
+      - name: Copy Godot templates and settings into runner HOME
+        run: |
+          mkdir -p "$HOME/.local/share" "$HOME/.config"
+          cp -r /root/.local/share/godot "$HOME/.local/share/"
+          cp -r /root/.config/godot "$HOME/.config/"
+          ls "$HOME/.local/share/godot/export_templates/"
       - name: Import assets
         run: godot --headless --verbose --editor --quit || true
       - name: Export Android debug APK
