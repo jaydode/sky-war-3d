@@ -64,6 +64,11 @@ var powerups: Array = []
 var clouds: Array = []
 var islands: Array = []
 var effects: Array = []
+var enemy_missiles: Array = []
+var flares: Array = []
+var flare_cooldown: float = 0.0
+var flare_btn: Button
+var alert_label: Label
 var player_vel := Vector2.ZERO
 var airspeed := 34.0
 var stream_speed := 34.0
@@ -695,6 +700,23 @@ func build_ui() -> void:
 	flight_label.position = Vector2(16, -40)
 	flight_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(flight_label)
+	flare_btn = Button.new()
+	flare_btn.text = "FLARES"
+	flare_btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	flare_btn.position = Vector2(24, -150)
+	flare_btn.size = Vector2(130, 54)
+	flare_btn.modulate = Color(1, 1, 1, 0.6)
+	flare_btn.pressed.connect(deploy_flares)
+	hud.add_child(flare_btn)
+	alert_label = Label.new()
+	alert_label.text = "MISSILE ALERT"
+	alert_label.add_theme_font_size_override("font_size", 40)
+	alert_label.add_theme_color_override("font_color", Color(1, 0.1, 0.1))
+	alert_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	alert_label.position = Vector2(-150, 64)
+	alert_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	alert_label.visible = false
+	hud.add_child(alert_label)
 	stall_label = Label.new()
 	stall_label.text = "STALL"
 	stall_label.add_theme_font_size_override("font_size", 34)
@@ -911,8 +933,38 @@ func clear_entities() -> void:
 	for b in bullets + enemy_bullets + missiles + powerups:
 		b.node.queue_free()
 	enemies.clear(); bullets.clear(); enemy_bullets.clear(); missiles.clear(); powerups.clear()
+	for m in enemy_missiles:
+		m.node.queue_free()
+	for f in flares:
+		f.node.queue_free()
+	enemy_missiles.clear()
+	flares.clear()
+	flare_cooldown = 0.0
+	alert_label.visible = false
 	boss = {}
 	boss_bar.visible = false
+
+func deploy_flares() -> void:
+	if flare_cooldown > 0.0 or not playing:
+		return
+	flare_cooldown = 4.0
+	for i in range(6):
+		var flare_node := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.18
+		mesh.height = 0.36
+		flare_node.mesh = mesh
+		var fmat := StandardMaterial3D.new()
+		fmat.albedo_color = Color(1, 0.35, 0.03)
+		fmat.emission_enabled = true
+		fmat.emission = Color(1, 0.2, 0.01)
+		fmat.emission_energy_multiplier = 4.0
+		flare_node.material_override = fmat
+		add_child(flare_node)
+		flare_node.position = player.position + Vector3(randf_range(-1.2, 1.2), randf_range(-0.7, 0.7), randf_range(-1.0, 1.0))
+		var vel := Vector3(randf_range(-9, 9), randf_range(-5, -2), randf_range(12, 20))
+		flares.append({"node": flare_node, "vel": vel, "ttl": 2.2})
+		add_trail(flare_node, Vector3.ZERO, Color(1, 0.3, 0.03, 0.7), 8, 2.0, 0.3)
 
 func to_menu() -> void:
 	playing = false
@@ -1648,6 +1700,48 @@ func _process(delta: float) -> void:
 			else:
 				fire_bullet(n.position + Vector3(-2.5, 0, 2), false)
 				fire_bullet(n.position + Vector3(2.5, 0, 2), false)
+		if not e.has("msl_timer"):
+			e.msl_timer = randf_range(1.5, 3.5)
+		if e.kind in ["boss", "bomber", "heli"] and n.position.z > -140 and n.position.z < -35:
+			e.msl_timer = float(e.msl_timer) - delta
+			if e.msl_timer <= 0.0:
+				e.msl_timer = randf_range(3.5, 5.5) if e.boss else randf_range(5.0, 8.0)
+				var missile_node := Node3D.new()
+				add_child(missile_node)
+				missile_node.position = n.position + Vector3(0, -0.4, 2)
+				var missile_mat := StandardMaterial3D.new()
+				missile_mat.albedo_color = Color(0.8, 0.06, 0.02)
+				missile_mat.emission_enabled = true
+				missile_mat.emission = Color(1, 0.12, 0.01)
+				missile_mat.emission_energy_multiplier = 1.8
+				var body := MeshInstance3D.new()
+				var cylinder := CylinderMesh.new()
+				cylinder.top_radius = 0.12
+				cylinder.bottom_radius = 0.12
+				cylinder.height = 1.2
+				body.mesh = cylinder
+				body.material_override = missile_mat
+				body.rotation.x = PI * 0.5
+				missile_node.add_child(body)
+				var nose := MeshInstance3D.new()
+				var nose_mesh := SphereMesh.new()
+				nose_mesh.radius = 0.14
+				nose_mesh.height = 0.28
+				nose.mesh = nose_mesh
+				nose.material_override = missile_mat
+				nose.position.z = -0.65
+				missile_node.add_child(nose)
+				var launch_dir: Vector3 = (player.position - missile_node.position).normalized()
+				enemy_missiles.append({
+					"node": missile_node,
+					"vel": launch_dir * 46.0,
+					"speed": 46.0,
+					"age": 0.0,
+					"evaded": false,
+					"decoy": Vector3.ZERO,
+					"has_decoy": false
+				})
+				add_trail(missile_node, Vector3(0, 0, 0.6), Color(0.65, 0.25, 0.12, 0.6), 14, 3.0, 0.4)
 		if n.position.z > 16:
 			var was_boss: bool = e.boss
 			n.queue_free()
@@ -1733,6 +1827,54 @@ func _process(delta: float) -> void:
 		if dead:
 			b.node.queue_free()
 			enemy_bullets.remove_at(i)
+
+	# Enemy missiles can be distracted by flares or broken with a hard turn
+	for i in range(enemy_missiles.size() - 1, -1, -1):
+		var em: Dictionary = enemy_missiles[i]
+		em.age = float(em.age) + delta
+		em.speed = minf(float(em.speed) + 26.0 * delta, 78.0)
+		if not em.evaded and em.node.position.distance_to(player.position) < 26.0 and (absf(bank_smooth) > 0.75 or rolling):
+			em.evaded = true
+		if not em.has_decoy:
+			for flare in flares:
+				if em.node.position.distance_to(flare.node.position) < 60.0:
+					em.has_decoy = true
+					em.decoy_flare = flare
+					em.decoy = flare.node.position
+					break
+		if em.has_decoy and em.has("decoy_flare") and is_instance_valid(em.decoy_flare.node):
+			em.decoy = em.decoy_flare.node.position
+		var target_point: Vector3 = em.decoy if em.has_decoy else player.position
+		var current_dir: Vector3 = em.vel.normalized()
+		var desired_dir: Vector3 = (target_point - em.node.position).normalized()
+		var turn_rate: float = 0.8 if em.evaded else 1.7
+		var turn_angle: float = current_dir.angle_to(desired_dir)
+		if turn_angle > 0.001:
+			em.vel = current_dir.slerp(desired_dir, minf(1.0, turn_rate * delta / turn_angle)) * float(em.speed)
+		em.node.position += em.vel * delta
+		if em.node.position.distance_to(target_point) > 0.001:
+			em.node.look_at(target_point, Vector3.UP)
+		var missile_hit: bool = em.node.position.distance_to(target_point) < 3.2
+		var missile_dead: bool = missile_hit or float(em.age) > 7.0 or em.node.position.z > 24.0
+		if missile_dead:
+			explode(em.node.position, false)
+			if missile_hit and not em.has_decoy:
+				damage_player(16.0 * difficulty())
+			em.node.queue_free()
+			enemy_missiles.remove_at(i)
+	alert_label.visible = not enemy_missiles.is_empty() and fmod(time, 0.5) < 0.32
+
+	flare_cooldown = maxf(0.0, flare_cooldown - delta)
+	flare_btn.text = "FLARES" if flare_cooldown <= 0.0 else "FLARES %d" % int(ceil(flare_cooldown))
+	flare_btn.modulate = Color(1, 1, 1, 0.85 if flare_cooldown <= 0.0 else 0.4)
+	for i in range(flares.size() - 1, -1, -1):
+		var flare: Dictionary = flares[i]
+		flare.ttl = float(flare.ttl) - delta
+		flare.vel.y -= 6.0 * delta
+		flare.node.position += flare.vel * delta
+		if flare.ttl <= 0.0:
+			flare.node.queue_free()
+			flares.remove_at(i)
 
 	# Powerups drift toward the player plane
 	for i in range(powerups.size() - 1, -1, -1):
