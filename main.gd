@@ -58,6 +58,24 @@ var powerups: Array = []
 var clouds: Array = []
 var islands: Array = []
 var effects: Array = []
+var player_vel := Vector2.ZERO
+var airspeed := 34.0
+var stream_speed := 34.0
+var boost_held := false
+var brake_held := false
+var g_force := 1.0
+var stalled := false
+var bank_smooth := 0.0
+var roll_timer := 0.0
+var roll_dir := 1.0
+var roll_angle := 0.0
+var roll_cooldown := 0.0
+var rolling := false
+var boost_btn: Button = null
+var brake_btn: Button = null
+var roll_btn: Button = null
+var flight_label: Label = null
+var stall_label: Label = null
 
 # ---------- Scene refs ----------
 var player: Node3D
@@ -615,6 +633,53 @@ func build_ui() -> void:
 			paused = true
 			show_screen("pause"))
 	hud.add_child(pause_btn)
+	boost_btn = Button.new()
+	boost_btn.text = "BOOST"
+	boost_btn.custom_minimum_size = Vector2(96, 54)
+	boost_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	boost_btn.position = Vector2(-212, -190)
+	boost_btn.add_theme_font_size_override("font_size", 18)
+	boost_btn.modulate = Color(1, 1, 1, 0.55)
+	boost_btn.button_down.connect(func() -> void: boost_held = true)
+	boost_btn.button_up.connect(func() -> void: boost_held = false)
+	hud.add_child(boost_btn)
+	brake_btn = Button.new()
+	brake_btn.text = "BRAKE"
+	brake_btn.custom_minimum_size = Vector2(96, 54)
+	brake_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	brake_btn.position = Vector2(-212, -128)
+	brake_btn.add_theme_font_size_override("font_size", 18)
+	brake_btn.modulate = Color(1, 1, 1, 0.55)
+	brake_btn.button_down.connect(func() -> void: brake_held = true)
+	brake_btn.button_up.connect(func() -> void: brake_held = false)
+	hud.add_child(brake_btn)
+	roll_btn = Button.new()
+	roll_btn.text = "ROLL"
+	roll_btn.custom_minimum_size = Vector2(96, 54)
+	roll_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	roll_btn.position = Vector2(-212, -66)
+	roll_btn.add_theme_font_size_override("font_size", 18)
+	roll_btn.modulate = Color(1, 1, 1, 0.55)
+	roll_btn.pressed.connect(func() -> void: try_roll())
+	hud.add_child(roll_btn)
+	flight_label = Label.new()
+	flight_label.add_theme_font_size_override("font_size", 16)
+	flight_label.add_theme_color_override("font_shadow_color", Color.BLACK)
+	flight_label.add_theme_constant_override("shadow_offset_x", 2)
+	flight_label.add_theme_constant_override("shadow_offset_y", 2)
+	flight_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	flight_label.position = Vector2(16, -40)
+	flight_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(flight_label)
+	stall_label = Label.new()
+	stall_label.text = "STALL"
+	stall_label.add_theme_font_size_override("font_size", 34)
+	stall_label.add_theme_color_override("font_color", Color(1, 0.2, 0.2))
+	stall_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	stall_label.position = Vector2(-60, 120)
+	stall_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stall_label.visible = false
+	hud.add_child(stall_label)
 	for n in ["main", "stages", "hangar", "weapons", "result", "pause"]:
 		make_screen(n)
 	hud.visible = false
@@ -866,6 +931,20 @@ func start_run(run_mode: String, stage_num: int) -> void:
 	spawn_timer = 0.6
 	shoot_timer = 0.0
 	missile_timer = 1.2
+	player_vel = Vector2.ZERO
+	airspeed = 34.0
+	boost_held = false
+	brake_held = false
+	g_force = 1.0
+	stalled = false
+	bank_smooth = 0.0
+	roll_timer = 0.0
+	roll_dir = 1.0
+	roll_angle = 0.0
+	roll_cooldown = 0.0
+	rolling = false
+	if stall_label:
+		stall_label.visible = false
 	hud.visible = true
 	show_screen("")
 	apply_palette(stage if mode == "campaign" else 1)
@@ -876,6 +955,13 @@ func start_run(run_mode: String, stage_num: int) -> void:
 	get_tree().create_timer(1.8).timeout.connect(func() -> void:
 		if playing and not game_over: show_center(""))
 	update_hud()
+
+func try_roll() -> void:
+	if playing and not paused and not game_over and roll_cooldown <= 0.0 and roll_timer <= 0.0:
+		roll_dir = 1.0 if randf() < 0.5 else -1.0
+		roll_timer = 0.65
+		roll_cooldown = 1.6
+		rolling = true
 
 func difficulty() -> float:
 	if mode == "campaign":
@@ -1220,14 +1306,15 @@ func _process(delta: float) -> void:
 	if paused:
 		return
 	time += delta
+	stream_speed = airspeed if playing else 34.0
 	for c in clouds:
-		c.position.z += delta * 34.0
+		c.position.z += delta * stream_speed
 		if c.position.z > 35:
 			c.position.z = -420
 			c.position.x = randf_range(-80, 80)
 			c.position.y = randf_range(6, 26)
 	for isl in islands:
-		isl.position.z += delta * 34.0
+		isl.position.z += delta * stream_speed
 		if isl.position.z > 45:
 			isl.position.z = -420
 			isl.position.x = randf_range(-90, 90)
@@ -1253,24 +1340,110 @@ func _process(delta: float) -> void:
 		return
 
 	var p: Dictionary = PLANES[selected_plane]
-	var move_rate := 6.5 * float(p.speed) * (1.0 + engine_level * 0.18)
-	var prev_x := player.position.x
-	player.position.x = lerpf(player.position.x, target_pos.x, delta * move_rate)
-	player.position.y = lerpf(player.position.y, target_pos.y, delta * move_rate)
-	var bank := clampf((prev_x - player.position.x) * 1.5, -0.85, 0.85)
-	player.rotation.z = lerpf(player.rotation.z, bank, delta * 7.0)
-	player.rotation.y = lerpf(player.rotation.y, clampf((target_pos.x - player.position.x) * 0.04, -0.35, 0.35), delta * 5.0)
-	player.rotation.x = lerpf(player.rotation.x, clampf((target_pos.y - player.position.y) * 0.06, -0.3, 0.3), delta * 5.0)
+	var is_heli: bool = p.heli
+	var speed_stat := float(p.speed)
+	var max_vel := 24.0 * speed_stat * (1.0 + engine_level * 0.12)
+	if is_heli:
+		max_vel = clampf(max_vel, 12.0, 42.0)
+	var target_airspeed := 26.0 if is_heli else 34.0
+	if is_heli:
+		if boost_held:
+			target_airspeed = 42.0
+		elif brake_held:
+			target_airspeed = 12.0
+	elif boost_held and brake_held:
+		target_airspeed = 34.0
+	elif boost_held:
+		target_airspeed = 58.0
+	elif brake_held:
+		target_airspeed = 17.0
+	airspeed = move_toward(airspeed, target_airspeed, (14.0 if is_heli else 22.0) * delta)
+	var high_g := boost_held and brake_held and not is_heli
+	if high_g:
+		airspeed = maxf(airspeed - 14.0 * delta, 12.0)
+	var control := 1.0
+	if not is_heli:
+		if stalled:
+			var recover_th := 22.0 if boost_held or target_pos.y < player.position.y - 1.0 else 26.0
+			if airspeed > recover_th:
+				stalled = false
+		elif airspeed < 20.0:
+			stalled = true
+		if stalled:
+			control = 0.6
+			airspeed = maxf(airspeed - 4.0 * delta, 10.0)
+			if target_pos.y < player.position.y:
+				airspeed += 8.0 * delta
+	if stall_label:
+		stall_label.visible = stalled and fmod(time, 0.4) < 0.25
+	var to_target_pos := target_pos - Vector2(player.position.x, player.position.y)
+	var desired := (to_target_pos * 3.2).limit_length(max_vel)
+	var turn_mult := 1.9 if high_g else 1.0
+	var accel := (30.0 if is_heli else 26.0 / maxf(speed_stat, 0.5)) * turn_mult * control
+	player_vel = player_vel.move_toward(desired, accel * delta)
+	player_vel *= pow(0.86 if is_heli else 0.92, delta * 60.0)
+	if stalled:
+		player_vel.y -= 9.0 * delta
+	if roll_timer > 0.0:
+		player_vel.x += roll_dir * 48.0 * delta
+	player.position.x += player_vel.x * delta
+	player.position.y += player_vel.y * delta
+	if player.position.x < -16.0:
+		player.position.x = -16.0
+		player_vel.x = absf(player_vel.x) * 0.35
+	elif player.position.x > 16.0:
+		player.position.x = 16.0
+		player_vel.x = -absf(player_vel.x) * 0.35
+	if player.position.y < -8.0:
+		player.position.y = -8.0
+		player_vel.y = absf(player_vel.y) * 0.35
+	elif player.position.y > 10.0:
+		player.position.y = 10.0
+		player_vel.y = -absf(player_vel.y) * 0.35
+	var lat_accel := (desired.x - player_vel.x) * 0.4
+	var bank := -clampf(player_vel.x * 0.05 + lat_accel * 0.1, -1.05, 1.05)
+	if is_heli:
+		bank = -clampf(player_vel.x * 0.05, -0.7, 0.7)
+	bank_smooth = lerpf(bank_smooth, bank, delta * 6.0)
+	var pitch := clampf(player_vel.y * 0.05, -0.35, 0.35)
+	if stalled:
+		pitch = lerpf(pitch, -0.45, delta * 3.0)
+	elif is_heli and boost_held:
+		pitch = lerpf(pitch, -0.28, delta * 4.0)
+	player.rotation.x = lerpf(player.rotation.x, pitch, delta * 5.0)
+	if roll_timer > 0.0:
+		roll_timer = maxf(0.0, roll_timer - delta)
+		roll_angle += roll_dir * TAU * delta / 0.65
+		if roll_timer <= 0.0:
+			roll_angle = 0.0
+			rolling = false
+	else:
+		roll_angle = lerpf(roll_angle, 0.0, delta * 10.0)
+	roll_cooldown = maxf(0.0, roll_cooldown - delta)
+	player.rotation.z = bank_smooth + roll_angle
+	player.rotation.y = lerpf(player.rotation.y, clampf(bank_smooth * 0.45, -0.5, 0.5), delta * 5.0)
+	var pitch_rate := absf(pitch - player.rotation.x) / maxf(delta, 0.001)
+	g_force = clampf(1.0 + absf(lat_accel) * 0.3 + pitch_rate * 0.5 + (4.0 if high_g else 0.0), 0.0, 7.0)
 
 	shake = maxf(0.0, shake - delta * 2.2)
+	if high_g:
+		shake = maxf(shake, 0.35)
+	elif airspeed > 48.0:
+		shake = maxf(shake, (airspeed - 48.0) * 0.03)
 	camera.position = Vector3(player.position.x * 0.45 + randf_range(-shake, shake) * 0.35,
 		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
 	camera.look_at(Vector3(player.position.x * 0.7, player.position.y * 0.7 + 0.4, -30))
-	camera.fov = lerpf(camera.fov, 68.0 + clampf(absf(bank) * 11.0, 0.0, 9.0), delta * 4.0)
+	var fov_target := 68.0 + (airspeed - 34.0) * 0.35 + clampf(absf(bank_smooth) * 11.0, 0.0, 9.0)
+	if high_g:
+		fov_target -= 4.0
+	camera.fov = lerpf(camera.fov, fov_target, delta * 4.0)
 	if player.has_meta("flames"):
-		var pulse := 1.0 + sin(time * 40.0) * 0.18
+		var boost_amt := clampf((airspeed - 34.0) / 24.0, 0.0, 1.0)
+		var pulse := (1.0 + sin(time * 40.0) * 0.18) * (1.0 + boost_amt * 0.9)
 		for flame in player.get_meta("flames"):
 			flame.scale = Vector3(1.0, pulse, 1.0)
+	if flight_label:
+		flight_label.text = "SPD %d  ALT %d  G %.1f" % [int(airspeed), int((player.position.y + 14.0) * 18.0), g_force]
 	smoke_timer -= delta
 	if health < max_health * 0.35 and smoke_timer <= 0:
 		smoke_timer = 0.16
