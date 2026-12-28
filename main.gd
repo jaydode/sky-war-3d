@@ -278,13 +278,23 @@ func make_model_aircraft(model_name: String, tint: Color, target_length: float, 
 		var flame := MeshInstance3D.new()
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.05 * s
-		cone.bottom_radius = 0.28 * s
-		cone.height = 1.7 * s
-		cone.material = mat(Color(1.0, 0.55, 0.1, 0.85), 3.0)
+		cone.bottom_radius = 0.155 * s
+		cone.height = 0.95 * s
+		cone.material = mat(Color(1.0, 0.62, 0.15, 0.85), 2.6)
 		flame.mesh = cone
 		flame.position = Vector3(sx * s, -0.12 * s, rear)
 		flame.rotation.x = deg_to_rad(90 if for_player else -90)
 		wrapper.add_child(flame)
+		var core := MeshInstance3D.new()
+		var core_mesh := CylinderMesh.new()
+		core_mesh.top_radius = 0.03 * s
+		core_mesh.bottom_radius = 0.08 * s
+		core_mesh.height = 0.5 * s
+		core_mesh.material = mat(Color(1.0, 0.92, 0.65, 0.9), 3.2)
+		core.mesh = core_mesh
+		core.position = Vector3(sx * s, -0.12 * s, rear)
+		core.rotation.x = flame.rotation.x
+		wrapper.add_child(core)
 		flames.append(flame)
 	wrapper.set_meta("flames", flames)
 	for sx in [-1.0, 1.0]:
@@ -397,13 +407,21 @@ func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: flo
 	pm.initial_velocity_min = vel * 0.5
 	pm.initial_velocity_max = vel
 	pm.gravity = Vector3.ZERO
-	pm.scale_min = 0.4
-	pm.scale_max = 1.0
+	pm.scale_min = 0.25
+	pm.scale_max = 0.7
 	pm.color = color
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(color.r, color.g, color.b, 0.5))
+	ramp.set_color(1, Color(color.r, color.g, color.b, 0.0))
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pm.color_ramp = ramp_tex
 	p.process_material = pm
 	var quad := QuadMesh.new()
 	quad.size = Vector2(size, size)
-	quad.material = mat(color, 0.0, 0.0, 1.0)
+	var quad_mat := mat(color, 0.0, 0.0, 1.0)
+	quad_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	quad.material = quad_mat
 	p.draw_pass_1 = quad
 	p.position = pos
 	p.emitting = true
@@ -493,27 +511,41 @@ func _ready() -> void:
 	env_ref.fog_enabled = true
 	env_ref.fog_density = 0.0035
 	env_ref.fog_mode = Environment.FOG_MODE_DEPTH
-	env_ref.fog_depth_begin = 120.0
-	env_ref.fog_depth_end = 640.0
-	env_ref.fog_depth_curve = 1.2
-	env_ref.fog_sky_affect = 0.3
+	env_ref.fog_depth_begin = 90.0
+	env_ref.fog_depth_end = 520.0
+	env_ref.fog_depth_curve = 1.1
+	env_ref.fog_sky_affect = 0.45
 	env_ref.glow_enabled = true
-	env_ref.glow_intensity = 0.7
-	env_ref.glow_bloom = 0.12
-	env_ref.glow_hdr_threshold = 1.05
+	env_ref.glow_intensity = 0.55
+	env_ref.glow_bloom = 0.08
+	env_ref.glow_hdr_threshold = 0.85
+	env_ref.glow_strength = 0.9
 	env_ref.set("glow_levels/3", 0.9)
 	env_ref.set("glow_levels/5", 0.5)
+	env_ref.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env_ref.tonemap_exposure = 1.05
+	env_ref.tonemap_white = 6.0
+	env_ref.adjustment_enabled = true
+	env_ref.adjustment_brightness = 1.0
+	env_ref.adjustment_contrast = 1.08
+	env_ref.adjustment_saturation = 1.18
+	env_ref.ambient_light_energy = 0.75
+	env_ref.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var we := WorldEnvironment.new()
 	we.environment = env_ref
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -35, 0)
-	sun.light_energy = 1.6
+	sun.light_energy = 1.9
 	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 260.0
+	sun.shadow_blur = 1.2
+	sun.light_angular_distance = 0.6
 	add_child(sun)
 	camera = Camera3D.new()
 	camera.fov = 68
 	camera.position = Vector3(0, 4.2, 13.5)
+	camera.far = 900.0
 	add_child(camera)
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -601,19 +633,24 @@ func apply_palette(n: int) -> void:
 	# Stage looks: day, sunset, night, dawn repeating; boss stages darker/redder
 	var idx := (n - 1) % 4
 	var boss_stage := n % 3 == 0
+	sky_mat.sky_curve = 0.12
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 25.0
+	sky_mat.sun_curve = 0.08
+	sky_mat.energy_multiplier = 1.0
 	match idx:
 		0:
-			sky_mat.sky_top_color = Color(0.12, 0.38, 0.85)
-			sky_mat.sky_horizon_color = Color(0.75, 0.87, 1.0)
+			sky_mat.sky_top_color = Color(0.07, 0.3, 0.76)
+			sky_mat.sky_horizon_color = Color(0.9, 0.88, 0.82)
 			sun.light_color = Color(1, 0.98, 0.92)
 			sun.light_energy = 1.6
-			ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.35, 0.62))
+			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.28, 0.52))
 		1:
 			sky_mat.sky_top_color = Color(0.35, 0.25, 0.65)
 			sky_mat.sky_horizon_color = Color(1.0, 0.55, 0.3)
 			sun.light_color = Color(1, 0.65, 0.4)
 			sun.light_energy = 1.35
-			ocean_shader.set_shader_parameter("water_color", Color(0.1, 0.25, 0.5))
+			ocean_shader.set_shader_parameter("water_color", Color(0.06, 0.2, 0.44))
 		2:
 			sky_mat.sky_top_color = Color(0.02, 0.05, 0.18)
 			sky_mat.sky_horizon_color = Color(0.15, 0.25, 0.5)
@@ -621,11 +658,11 @@ func apply_palette(n: int) -> void:
 			sun.light_energy = 0.85
 			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.12, 0.3))
 		3:
-			sky_mat.sky_top_color = Color(0.3, 0.55, 0.9)
+			sky_mat.sky_top_color = Color(0.22, 0.48, 0.85)
 			sky_mat.sky_horizon_color = Color(1.0, 0.8, 0.6)
 			sun.light_color = Color(1, 0.85, 0.65)
 			sun.light_energy = 1.5
-			ocean_shader.set_shader_parameter("water_color", Color(0.05, 0.4, 0.6))
+			ocean_shader.set_shader_parameter("water_color", Color(0.03, 0.32, 0.54))
 	if boss_stage:
 		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.9, 0.25, 0.15), 0.45)
 	ocean_shader.set_shader_parameter("horizon_color", sky_mat.sky_horizon_color)
