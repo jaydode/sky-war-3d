@@ -47,6 +47,7 @@ var time := 0.0
 var spawn_timer := 0.0
 var shoot_timer := 0.0
 var missile_timer := 0.0
+var smoke_timer := 0.0
 var boss: Dictionary = {}
 
 var enemies: Array = []
@@ -190,6 +191,28 @@ func make_jet(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 	for sx in [-2.3, 2.3]:
 		cylinder(jet, 0.13 * s, 0.13 * s, 1.7 * s, Vector3(sx * s, -0.38 * s, 0.75 * s), mat(Color(0.9, 0.9, 0.92), 0, 0.4), Vector3(deg_to_rad(90), 0, 0))
 		cylinder(jet, 0.01, 0.13 * s, 0.45 * s, Vector3(sx * s, -0.38 * s, -0.32 * s), acc, Vector3(deg_to_rad(-90), 0, 0))
+	# Accent stripes on wings + fuselage
+	box(jet, Vector3(3.4 * s, 0.02 * s, 0.22 * s), Vector3(-1.85 * s, -0.02 * s, 0.9 * s), acc, Vector3(0, deg_to_rad(24), deg_to_rad(4)))
+	box(jet, Vector3(3.4 * s, 0.02 * s, 0.22 * s), Vector3(1.85 * s, -0.02 * s, 0.9 * s), acc, Vector3(0, deg_to_rad(-24), deg_to_rad(-4)))
+	box(jet, Vector3(0.16 * s, 0.02 * s, 2.2 * s), Vector3(0, 0.46 * s, 1.2 * s), acc)
+	# Afterburner flame cones (emissive, pulsed in _process)
+	var flames: Array = []
+	for sx in [-0.42, 0.42]:
+		var flame := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.05 * s
+		cone.bottom_radius = 0.28 * s
+		cone.height = 1.7 * s
+		cone.material = mat(Color(1.0, 0.55, 0.1, 0.85), 3.0)
+		flame.mesh = cone
+		flame.position = Vector3(sx * s, -0.12 * s, 3.7 * s)
+		flame.rotation.x = deg_to_rad(90)
+		jet.add_child(flame)
+		flames.append(flame)
+	jet.set_meta("flames", flames)
+	# Wingtip vapor trails (cheap, low particle count)
+	for sx in [-3.35, 3.35]:
+		add_trail(jet, Vector3(sx * s, 0.05 * s, 1.62 * s), Color(1, 1, 1, 0.45), 14, 5.0, 0.3)
 	return jet
 
 func make_heli(body_color: Color, accent: Color, s := 1.0) -> Node3D:
@@ -220,6 +243,8 @@ func make_heli(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 		blade.rotation.y = deg_to_rad(45.0 * i)
 	sphere(rotor, 0.24 * s, Vector3.ZERO, acc)
 	heli.set_meta("rotor", rotor)
+	# Translucent rotor blur disc
+	cylinder(heli, 2.9 * s, 2.9 * s, 0.03, Vector3(0, 1.35 * s, 0.1 * s), mat(Color(0.1, 0.1, 0.12, 0.18), 0.0, 0.0, 1.0))
 	# Stub wings with missile pods + chin gun
 	box(heli, Vector3(3.6 * s, 0.12 * s, 0.8 * s), Vector3(0, -0.15 * s, 0.55 * s), body)
 	for sx in [-1.75, 1.75]:
@@ -236,6 +261,30 @@ func make_heli(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 	sphere(heli, 0.12 * s, Vector3(-1.85 * s, 0, 0.55 * s), mat(Color(1, 0.15, 0.15), 2.5))
 	sphere(heli, 0.12 * s, Vector3(1.85 * s, 0, 0.55 * s), mat(Color(0.15, 1, 0.3), 2.5))
 	return heli
+
+func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: float, size := 0.3) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = 0.7
+	p.local_coords = false
+	var pm := ParticleProcessMaterial.new()
+	pm.direction = Vector3(0, 0, 1)
+	pm.spread = 12.0
+	pm.initial_velocity_min = vel * 0.5
+	pm.initial_velocity_max = vel
+	pm.gravity = Vector3.ZERO
+	pm.scale_min = 0.4
+	pm.scale_max = 1.0
+	pm.color = color
+	p.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(size, size)
+	quad.material = mat(color, 0.0, 0.0, 1.0)
+	p.draw_pass_1 = quad
+	p.position = pos
+	p.emitting = true
+	parent.add_child(p)
+	return p
 
 func make_drone(s := 0.55) -> Node3D:
 	var d := Node3D.new()
@@ -263,20 +312,73 @@ func make_sound(freq_from: float, freq_to: float, dur: float, noise_mix: float, 
 	stream.data = data
 	return stream
 
+const OCEAN_SHADER_CODE := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+uniform vec3 water_color : source_color = vec3(0.04, 0.35, 0.62);
+uniform vec3 deep_color : source_color = vec3(0.01, 0.08, 0.2);
+uniform vec3 horizon_color : source_color = vec3(0.75, 0.87, 1.0);
+uniform vec3 sun_color : source_color = vec3(1.0, 0.98, 0.92);
+uniform vec3 sun_dir = vec3(-0.38, 0.74, 0.55);
+uniform float wave_speed = 1.1;
+uniform float wave_height = 0.4;
+
+void vertex() {
+	float t = TIME * wave_speed;
+	float w1 = sin(VERTEX.x * 0.14 + t);
+	float w2 = sin(VERTEX.z * 0.21 + t * 1.35);
+	VERTEX.y += (w1 + w2 * 0.6) * wave_height;
+	float dx = cos(VERTEX.x * 0.14 + t) * 0.14;
+	float dz = cos(VERTEX.z * 0.21 + t * 1.35) * 0.126;
+	NORMAL = normalize(vec3(-dx, 1.0 / max(wave_height, 0.05), -dz));
+}
+
+void fragment() {
+	float t = TIME * wave_speed * 2.0;
+	vec3 n = normalize(NORMAL + vec3(sin(UV.x * 260.0 + t) * 0.05, 0.0, cos(UV.y * 200.0 - t * 1.3) * 0.05));
+	float fres = pow(1.0 - clamp(dot(n, VIEW), 0.0, 1.0), 3.0);
+	vec3 col = mix(deep_color, water_color, clamp(0.45 + n.y * 0.55, 0.0, 1.0));
+	col = mix(col, horizon_color, fres * 0.55);
+	vec3 h = normalize(normalize(VIEW) + normalize(sun_dir));
+	float spec = pow(max(dot(n, h), 0.0), 90.0);
+	ALBEDO = col + sun_color * spec * 1.6;
+	EMISSION = sun_color * spec * 1.2;
+	ROUGHNESS = mix(0.1, 0.5, fres);
+	METALLIC = 0.25;
+	SPECULAR = 0.6;
+}
+"""
+
+var ocean_shader: ShaderMaterial
+
 func _ready() -> void:
 	randomize()
 	load_game()
 	env_ref = Environment.new()
 	var sky := Sky.new()
 	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sun_angle_max = 14.0
+	sky_mat.sun_curve = 0.12
 	sky.sky_material = sky_mat
 	env_ref.sky = sky
 	env_ref.background_mode = Environment.BG_SKY
 	env_ref.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env_ref.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env_ref.tonemap_exposure = 1.15
+	env_ref.tonemap_white = 6.0
 	env_ref.fog_enabled = true
 	env_ref.fog_density = 0.0035
+	env_ref.fog_mode = Environment.FOG_MODE_DEPTH
+	env_ref.fog_depth_begin = 120.0
+	env_ref.fog_depth_end = 640.0
+	env_ref.fog_depth_curve = 1.2
+	env_ref.fog_sky_affect = 0.3
 	env_ref.glow_enabled = true
+	env_ref.glow_intensity = 0.7
+	env_ref.glow_bloom = 0.12
+	env_ref.glow_hdr_threshold = 1.05
+	env_ref.set("glow_levels/3", 0.9)
+	env_ref.set("glow_levels/5", 0.5)
 	var we := WorldEnvironment.new()
 	we.environment = env_ref
 	add_child(we)
@@ -292,20 +394,40 @@ func _ready() -> void:
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(600, 900)
+	plane.subdivide_width = 96
+	plane.subdivide_depth = 96
 	ocean.mesh = plane
 	ocean_mat = mat(Color(0.04, 0.35, 0.62), 0.0, 0.25, 0.25)
-	ocean.material_override = ocean_mat
+	var osh := Shader.new()
+	osh.code = OCEAN_SHADER_CODE
+	ocean_shader = ShaderMaterial.new()
+	ocean_shader.shader = osh
+	ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.35, 0.62))
+	ocean_shader.set_shader_parameter("sun_dir", Vector3(-0.38, 0.74, 0.55).normalized())
+	ocean.material_override = ocean_shader
 	ocean.position = Vector3(0, -14, -220)
 	add_child(ocean)
 	for i in 14:
 		var isl := Node3D.new()
 		cylinder(isl, 2.0, 9.0, 5.0, Vector3.ZERO, mat(Color(0.16, 0.55, 0.25), 0, 0, 0.9))
 		cylinder(isl, 9.0, 11.0, 1.2, Vector3(0, -2.4, 0), mat(Color(0.9, 0.8, 0.55), 0, 0, 0.95))
+		for t in 3:
+			var tp := Vector3(randf_range(-4.0, 4.0), 3.1, randf_range(-4.0, 4.0))
+			cylinder(isl, 0.14, 0.22, 1.3, tp, mat(Color(0.42, 0.28, 0.15), 0, 0, 0.9))
+			cylinder(isl, 0.0, 1.0, 1.9, tp + Vector3(0, 1.5, 0), mat(Color(0.12, 0.48, 0.2), 0, 0, 0.85))
+		for r in 2:
+			sphere(isl, randf_range(0.35, 0.7), Vector3(randf_range(-5.0, 5.0), 2.3, randf_range(-5.0, 5.0)), mat(Color(0.46, 0.45, 0.43), 0, 0, 0.95), Vector3(1.0, 0.7, 1.0))
 		isl.position = Vector3(randf_range(-90, 90), -12.5, randf_range(-420, 30))
 		if absf(isl.position.x) < 22:
 			isl.position.x += signf(isl.position.x + 0.1) * 30
 		add_child(isl)
 		islands.append(isl)
+	for i in 9:
+		var mtn := Node3D.new()
+		var mh := randf_range(45.0, 95.0)
+		cylinder(mtn, 0.0, mh * randf_range(0.55, 0.8), mh, Vector3.ZERO, mat(Color(0.32, 0.36, 0.44), 0, 0, 1.0))
+		mtn.position = Vector3(randf_range(-280, 280), -14.0, randf_range(-760, -540))
+		add_child(mtn)
 	for i in 26:
 		var cloud := Node3D.new()
 		var cm := mat(Color(1, 1, 1, 0.82), 0, 0, 1.0)
@@ -354,28 +476,30 @@ func apply_palette(n: int) -> void:
 			sky_mat.sky_horizon_color = Color(0.75, 0.87, 1.0)
 			sun.light_color = Color(1, 0.98, 0.92)
 			sun.light_energy = 1.6
-			ocean_mat.albedo_color = Color(0.04, 0.35, 0.62)
+			ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.35, 0.62))
 		1:
 			sky_mat.sky_top_color = Color(0.35, 0.25, 0.65)
 			sky_mat.sky_horizon_color = Color(1.0, 0.55, 0.3)
 			sun.light_color = Color(1, 0.65, 0.4)
 			sun.light_energy = 1.35
-			ocean_mat.albedo_color = Color(0.1, 0.25, 0.5)
+			ocean_shader.set_shader_parameter("water_color", Color(0.1, 0.25, 0.5))
 		2:
 			sky_mat.sky_top_color = Color(0.02, 0.05, 0.18)
 			sky_mat.sky_horizon_color = Color(0.15, 0.25, 0.5)
 			sun.light_color = Color(0.7, 0.8, 1.0)
 			sun.light_energy = 0.85
-			ocean_mat.albedo_color = Color(0.02, 0.12, 0.3)
+			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.12, 0.3))
 		3:
 			sky_mat.sky_top_color = Color(0.3, 0.55, 0.9)
 			sky_mat.sky_horizon_color = Color(1.0, 0.8, 0.6)
 			sun.light_color = Color(1, 0.85, 0.65)
 			sun.light_energy = 1.5
-			ocean_mat.albedo_color = Color(0.05, 0.4, 0.6)
+			ocean_shader.set_shader_parameter("water_color", Color(0.05, 0.4, 0.6))
 	if boss_stage:
 		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.9, 0.25, 0.15), 0.45)
-	sky_mat.ground_bottom_color = ocean_mat.albedo_color.darkened(0.4)
+	ocean_shader.set_shader_parameter("horizon_color", sky_mat.sky_horizon_color)
+	var water_col: Color = ocean_shader.get_shader_parameter("water_color")
+	sky_mat.ground_bottom_color = water_col.darkened(0.4)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 	env_ref.fog_light_color = sky_mat.sky_horizon_color
 
@@ -853,6 +977,74 @@ func explode(pos: Vector3, big := false) -> void:
 	flash.position = pos
 	add_child(flash)
 	effects.append({"node": flash, "ttl": 0.28})
+	var smoke := GPUParticles3D.new()
+	smoke.amount = 10
+	smoke.lifetime = 1.3
+	smoke.one_shot = true
+	smoke.explosiveness = 0.9
+	var sm := ParticleProcessMaterial.new()
+	sm.direction = Vector3(0, 1, 0)
+	sm.spread = 60.0
+	sm.initial_velocity_min = 1.5
+	sm.initial_velocity_max = 3.5
+	sm.gravity = Vector3(0, 1.2, 0)
+	sm.scale_min = 0.8
+	sm.scale_max = 1.6
+	sm.color = Color(0.35, 0.35, 0.35, 0.7)
+	smoke.process_material = sm
+	var smquad := QuadMesh.new()
+	smquad.size = Vector2(1.1, 1.1)
+	smquad.material = mat(Color(0.35, 0.35, 0.35, 0.5), 0.0)
+	smoke.draw_pass_1 = smquad
+	smoke.position = pos
+	add_child(smoke)
+	smoke.emitting = true
+	effects.append({"node": smoke, "ttl": 1.8})
+	var sparks := GPUParticles3D.new()
+	sparks.amount = 14
+	sparks.lifetime = 0.5
+	sparks.one_shot = true
+	sparks.explosiveness = 1.0
+	var spm := ParticleProcessMaterial.new()
+	spm.direction = Vector3(0, 1, 0)
+	spm.spread = 180.0
+	spm.initial_velocity_min = 18.0
+	spm.initial_velocity_max = 30.0
+	spm.gravity = Vector3(0, -14, 0)
+	spm.scale_min = 0.08
+	spm.scale_max = 0.18
+	spm.color = Color(1.0, 0.9, 0.5)
+	sparks.process_material = spm
+	var spquad := QuadMesh.new()
+	spquad.size = Vector2(0.2, 0.2)
+	spquad.material = mat(Color(1.0, 0.9, 0.5), 3.0)
+	sparks.draw_pass_1 = spquad
+	sparks.position = pos
+	add_child(sparks)
+	sparks.emitting = true
+	effects.append({"node": sparks, "ttl": 0.8})
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.85
+	torus.outer_radius = 1.0
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(1.0, 0.85, 0.6, 0.8)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.7, 0.35)
+	ring_mat.emission_energy_multiplier = 2.5
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	torus.material = ring_mat
+	ring.mesh = torus
+	ring.position = pos
+	ring.scale = Vector3(0.5, 0.5, 0.5)
+	ring.rotation_degrees.x = 90.0
+	add_child(ring)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3(7.0, 7.0, 2.5), 0.55).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.55)
+	effects.append({"node": ring, "ttl": 0.7})
 	snd_boom.play()
 
 func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
@@ -881,6 +1073,7 @@ func fire_missiles() -> void:
 		var side := 2.3 if i % 2 == 0 else -2.3
 		node.position = player.position + Vector3(side, -0.4, 0.5)
 		add_child(node)
+		add_trail(node, Vector3(0, 0, 1.3), Color(0.75, 0.75, 0.78, 0.5), 16, 3.0, 0.42)
 		missiles.append({"node": node, "vel": Vector3(side * 4.0, 2.0, -55), "target": target})
 
 func drop_powerup(pos: Vector3) -> void:
@@ -1073,6 +1266,37 @@ func _process(delta: float) -> void:
 	camera.position = Vector3(player.position.x * 0.45 + randf_range(-shake, shake) * 0.35,
 		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
 	camera.look_at(Vector3(player.position.x * 0.7, player.position.y * 0.7 + 0.4, -30))
+	camera.fov = lerpf(camera.fov, 68.0 + clampf(absf(bank) * 11.0, 0.0, 9.0), delta * 4.0)
+	if player.has_meta("flames"):
+		var pulse := 1.0 + sin(time * 40.0) * 0.18
+		for flame in player.get_meta("flames"):
+			flame.scale = Vector3(1.0, pulse, 1.0)
+	smoke_timer -= delta
+	if health < max_health * 0.35 and smoke_timer <= 0:
+		smoke_timer = 0.16
+		var puff := GPUParticles3D.new()
+		puff.amount = 5
+		puff.lifetime = 0.9
+		puff.one_shot = true
+		puff.explosiveness = 0.9
+		var ppm := ParticleProcessMaterial.new()
+		ppm.direction = Vector3(0, 0.4, 1)
+		ppm.spread = 35.0
+		ppm.initial_velocity_min = 4.0
+		ppm.initial_velocity_max = 7.0
+		ppm.gravity = Vector3(0, 1.5, 0)
+		ppm.scale_min = 0.6
+		ppm.scale_max = 1.3
+		ppm.color = Color(0.25, 0.25, 0.25, 0.65)
+		puff.process_material = ppm
+		var pquad := QuadMesh.new()
+		pquad.size = Vector2(0.9, 0.9)
+		pquad.material = mat(Color(0.25, 0.25, 0.25, 0.6), 0.0)
+		puff.draw_pass_1 = pquad
+		puff.position = player.position + Vector3(0, 0.3, 1.5)
+		add_child(puff)
+		puff.emitting = true
+		effects.append({"node": puff, "ttl": 1.2})
 
 	rapid_timer = maxf(0.0, rapid_timer - delta)
 	if shield_max > 0 and time - last_hit_time > 5.0 and shield_hp < shield_max:
@@ -1093,6 +1317,16 @@ func _process(delta: float) -> void:
 			offsets.append(0.0)
 		for off in offsets:
 			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true)
+		var flash_node := Node3D.new()
+		sphere(flash_node, 0.42, Vector3.ZERO, mat(Color(1.0, 0.8, 0.3), 4.0), Vector3(1.6, 0.7, 1.0))
+		var flash_light := OmniLight3D.new()
+		flash_light.light_color = Color(1.0, 0.75, 0.35)
+		flash_light.light_energy = 2.2
+		flash_light.omni_range = 9.0
+		flash_node.add_child(flash_light)
+		flash_node.position = player.position + Vector3(0, -0.1, -1.4)
+		add_child(flash_node)
+		effects.append({"node": flash_node, "ttl": 0.05})
 		snd_shoot.play()
 	missile_timer -= delta
 	if missile_timer <= 0:
