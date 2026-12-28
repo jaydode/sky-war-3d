@@ -49,6 +49,12 @@ var shoot_timer := 0.0
 var missile_timer := 0.0
 var smoke_timer := 0.0
 var boss: Dictionary = {}
+var lock_target: Dictionary = {}
+var lock_progress := 0.0
+var was_locked := false
+var lock_ring: MeshInstance3D
+var lock_ring_mat: StandardMaterial3D
+var lead_label: Label
 
 var enemies: Array = []
 var bullets: Array = []
@@ -633,6 +639,24 @@ func build_ui() -> void:
 			paused = true
 			show_screen("pause"))
 	hud.add_child(pause_btn)
+	lock_ring = MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.9
+	torus.outer_radius = 1.0
+	lock_ring.mesh = torus
+	lock_ring_mat = StandardMaterial3D.new()
+	lock_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lock_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lock_ring_mat.emission_enabled = true
+	lock_ring.material_override = lock_ring_mat
+	lock_ring.visible = false
+	add_child(lock_ring)
+	lead_label = Label.new()
+	lead_label.text = "+"
+	lead_label.add_theme_font_size_override("font_size", 36)
+	lead_label.add_theme_color_override("font_color", Color(0.2, 1.0, 0.2))
+	lead_label.visible = false
+	hud.add_child(lead_label)
 	boost_btn = Button.new()
 	boost_btn.text = "BOOST"
 	boost_btn.custom_minimum_size = Vector2(96, 54)
@@ -928,6 +952,13 @@ func start_run(run_mode: String, stage_num: int) -> void:
 	player.visible = true
 	player.position = Vector3.ZERO
 	target_pos = Vector2.ZERO
+	lock_target = {}
+	lock_progress = 0.0
+	was_locked = false
+	if is_instance_valid(lock_ring):
+		lock_ring.visible = false
+	if is_instance_valid(lead_label):
+		lead_label.visible = false
 	spawn_timer = 0.6
 	shoot_timer = 0.0
 	missile_timer = 1.2
@@ -1141,17 +1172,31 @@ func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
 	node.position = from
 	add_child(node)
 	if vel == Vector3.ZERO:
-		vel = Vector3(0, 0, -150) if friendly else Vector3(0, 0, 62)
+		if friendly:
+			vel = Vector3(player_vel.x + randf_range(-1.6, 1.6), player_vel.y + randf_range(-1.6, 1.6), -(150.0 + (airspeed - 34.0) * 0.5))
+		else:
+			vel = Vector3(0, 0, 62)
 	(bullets if friendly else enemy_bullets).append({"node": node, "vel": vel})
 
 func fire_missiles() -> void:
-	if enemies.is_empty() or missile_level <= 0:
+	if missile_level <= 0 or lock_progress < 1.0 or lock_target.is_empty() or not enemies.has(lock_target):
 		return
-	var sorted := enemies.duplicate()
-	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return a.node.position.z > b.node.position.z)
-	for i in missile_level:
-		var target: Dictionary = sorted[mini(i, sorted.size() - 1)]
+	var targets: Array = [lock_target]
+	while targets.size() < missile_level:
+		var nearest: Dictionary = {}
+		var nearest_dist := INF
+		for e: Dictionary in enemies:
+			if targets.has(e):
+				continue
+			var d: float = e.node.position.distance_squared_to(player.position)
+			if d < nearest_dist:
+				nearest_dist = d
+				nearest = e
+		if nearest.is_empty():
+			break
+		targets.append(nearest)
+	for i in targets.size():
+		var target: Dictionary = targets[i]
 		var node := Node3D.new()
 		cylinder(node, 0.16, 0.16, 1.9, Vector3.ZERO, mat(Color(0.92, 0.92, 0.95), 0, 0.4), Vector3(deg_to_rad(90), 0, 0))
 		cylinder(node, 0.01, 0.16, 0.55, Vector3(0, 0, -1.2), mat(Color(1, 0.3, 0.1), 0.6), Vector3(deg_to_rad(-90), 0, 0))
@@ -1160,7 +1205,53 @@ func fire_missiles() -> void:
 		node.position = player.position + Vector3(side, -0.4, 0.5)
 		add_child(node)
 		add_trail(node, Vector3(0, 0, 1.3), Color(0.75, 0.75, 0.78, 0.5), 16, 3.0, 0.42)
-		missiles.append({"node": node, "vel": Vector3(side * 4.0, 2.0, -55), "target": target})
+		missiles.append({"node": node, "vel": Vector3(side * 4.0, 2.0, -55), "target": target, "age": 0.0, "speed": 55.0})
+
+func update_lock(delta: float) -> void:
+	var best: Dictionary = {}
+	var best_score := INF
+	for e: Dictionary in enemies:
+		var pos: Vector3 = e.node.position
+		var dx: float = absf(pos.x - player.position.x)
+		var dy: float = absf(pos.y - player.position.y)
+		if pos.z < -170.0 or pos.z > -15.0 or dx >= 26.0 or dy >= 18.0:
+			continue
+		var score: float = dx + dy * 1.35
+		if score < best_score:
+			best_score = score
+			best = e
+	if not best.is_empty():
+		if lock_target == best:
+			lock_progress = minf(lock_progress + delta / 0.9, 1.0)
+		else:
+			lock_target = best
+			lock_progress = 0.3
+	else:
+		lock_progress = maxf(lock_progress - delta * 1.8, 0.0)
+		if lock_progress <= 0.0:
+			lock_target = {}
+	var locked := lock_progress >= 1.0 and not lock_target.is_empty() and enemies.has(lock_target)
+	if locked and not was_locked:
+		snd_coin.play()
+	was_locked = locked
+	lock_ring.visible = false
+	lead_label.visible = false
+	if lock_target.is_empty() or not enemies.has(lock_target):
+		return
+	var pos: Vector3 = lock_target.node.position
+	lock_ring.visible = true
+	lock_ring.position = pos
+	lock_ring.look_at(camera.global_position, Vector3.UP)
+	lock_ring.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	lock_ring.scale = Vector3.ONE * float(lock_target.radius) * 1.4 * (1.0 + 0.12 * sin(time * 10.0))
+	var color := Color(1.0, 1.0, 0.0, 0.85).lerp(Color(1.0, 0.08, 0.02, 0.85), lock_progress)
+	lock_ring_mat.albedo_color = color
+	lock_ring_mat.emission = Color(color.r, color.g, color.b)
+	if locked:
+		var predicted: Vector3 = pos + Vector3(0, 0, float(lock_target.speed)) * (pos.distance_to(player.position) / 150.0)
+		if not camera.is_position_behind(predicted):
+			lead_label.position = camera.unproject_position(predicted) - Vector2(10, 22)
+			lead_label.visible = true
 
 func drop_powerup(pos: Vector3) -> void:
 	var kinds := ["repair", "shield", "rapid", "coins"]
@@ -1501,6 +1592,7 @@ func _process(delta: float) -> void:
 		add_child(flash_node)
 		effects.append({"node": flash_node, "ttl": 0.05})
 		snd_shoot.play()
+	update_lock(delta)
 	missile_timer -= delta
 	if missile_timer <= 0:
 		missile_timer = 3.4 - missile_level * 0.45
@@ -1579,6 +1671,7 @@ func _process(delta: float) -> void:
 	var gun_damage := (0.8 + gun_level * 0.35) * float(p.damage)
 	for i in range(bullets.size() - 1, -1, -1):
 		var b: Dictionary = bullets[i]
+		b.vel.y -= 3.5 * delta
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z < -190
 		if not dead:
@@ -1594,37 +1687,49 @@ func _process(delta: float) -> void:
 	# Homing missiles
 	for i in range(missiles.size() - 1, -1, -1):
 		var m: Dictionary = missiles[i]
+		m.age += delta
+		m.speed = minf(m.speed + 90.0 * delta, 115.0)
 		var target: Dictionary = m.target
 		if target.is_empty() or not enemies.has(target):
-			if enemies.is_empty():
-				m.node.queue_free()
-				missiles.remove_at(i)
-				continue
-			target = enemies[0]
-			m.target = target
-		var to_target: Vector3 = target.node.position - m.node.position
-		m.vel = (m.vel + to_target.normalized() * delta * 260.0).limit_length(105.0)
+			target = {}
+			m.target = {}
+		var dir: Vector3 = m.vel.normalized()
+		if not target.is_empty():
+			var dist: float = m.node.position.distance_to(target.node.position)
+			var intercept: Vector3 = target.node.position + Vector3(0, 0, float(target.speed)) * (dist / m.speed)
+			var desired_dir: Vector3 = (intercept - m.node.position).normalized()
+			var angle: float = dir.angle_to(desired_dir)
+			if angle > 0.001:
+				dir = dir.slerp(desired_dir, clampf(2.6 * delta / angle, 0.0, 1.0))
+		m.vel = dir * m.speed
 		m.node.position += m.vel * delta
 		m.node.look_at(m.node.position + m.vel, Vector3.UP)
-		if to_target.length() < 4.2:
+		var detonated := false
+		for j in enemies.size():
+			if m.node.position.distance_to(enemies[j].node.position) < 5.0:
+				explode(m.node.position)
+				hit_enemy(j, (4.0 + missile_level * 2.0) * float(p.damage))
+				m.node.queue_free()
+				missiles.remove_at(i)
+				detonated = true
+				break
+		if detonated:
+			continue
+		if m.age > 6.0 or m.node.position.z < -230.0:
 			explode(m.node.position)
-			var idx := enemies.find(target)
-			if idx >= 0:
-				hit_enemy(idx, (4.0 + missile_level * 2.0) * float(p.damage))
-			m.node.queue_free()
-			missiles.remove_at(i)
-		elif m.node.position.z < -210:
 			m.node.queue_free()
 			missiles.remove_at(i)
 
 	# Enemy bullets
 	for i in range(enemy_bullets.size() - 1, -1, -1):
 		var b: Dictionary = enemy_bullets[i]
+		b.vel.y -= 3.5 * delta
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z > 20
 		if not dead and b.node.position.distance_to(player.position) < 2.6:
 			dead = true
-			damage_player(7.0 * difficulty())
+			if not (rolling and randf() < 0.65):
+				damage_player(7.0 * difficulty())
 		if dead:
 			b.node.queue_free()
 			enemy_bullets.remove_at(i)
