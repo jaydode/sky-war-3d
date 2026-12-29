@@ -524,9 +524,19 @@ void fragment() {
 
 var ocean_shader: ShaderMaterial
 
+var quality_level: int = 0
+var quality_frame_time: float = 0.0
+var quality_frame_count: int = 0
+var quality_cooldown: float = 0.0
+var quality_high_fps_time: float = 0.0
+var fps_update_time: float = 0.0
+var fps_label: Label
+const QUALITY_SCALES: Array[float] = [1.0, 0.85, 0.7]
+const QUALITY_HIGH_FPS_HOLD: float = 5.0
 func _ready() -> void:
 	randomize()
 	load_game()
+	Engine.max_physics_steps_per_frame = 4
 	env_ref = Environment.new()
 	var sky := Sky.new()
 	sky_mat = ProceduralSkyMaterial.new()
@@ -549,6 +559,21 @@ func _ready() -> void:
 	env_ref.glow_enabled = true
 	env_ref.glow_intensity = 0.55
 	env_ref.glow_bloom = 0.08
+	get_viewport().scaling_3d_scale = QUALITY_SCALES[quality_level]
+	var fps_canvas := CanvasLayer.new()
+	fps_canvas.layer = 10
+	add_child(fps_canvas)
+	fps_label = Label.new()
+	fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	fps_label.offset_left = -104.0
+	fps_label.offset_right = -16.0
+	fps_label.offset_top = 58.0
+	fps_label.offset_bottom = 80.0
+	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	fps_label.add_theme_font_size_override("font_size", 14)
+	fps_label.text = "%d FPS" % Engine.get_frames_per_second()
+	fps_canvas.add_child(fps_label)
 	env_ref.glow_hdr_threshold = 0.85
 	env_ref.glow_strength = 0.9
 	env_ref.set("glow_levels/3", 0.9)
@@ -1375,6 +1400,8 @@ func spawn_enemy(is_boss := false) -> void:
 			if playing and not game_over: show_center(""))
 
 func explode(pos: Vector3, big := false) -> void:
+	if effects.size() > 34 and not big:
+		return
 	var fireball := MeshInstance3D.new()
 	var fire_mesh := SphereMesh.new()
 	fire_mesh.radius = 1.0
@@ -1876,7 +1903,55 @@ func _unhandled_input(event: InputEvent) -> void:
 		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
 		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
 
+
+func _set_quality_level(level: int) -> void:
+	quality_level = clampi(level, 0, 2)
+	get_viewport().scaling_3d_scale = QUALITY_SCALES[quality_level]
+	if env_ref:
+		env_ref.glow_enabled = quality_level == 0
+	quality_cooldown = 3.0
+	quality_high_fps_time = 0.0
+
+func _set_mesh_shadows(node: Node, setting: GeometryInstance3D.ShadowCastingSetting) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = setting
+	for child in node.get_children():
+		_set_mesh_shadows(child, setting)
+
+func _apply_aircraft_lod(node: Node) -> void:
+	if node is MeshInstance3D:
+		var mesh_instance := node as MeshInstance3D
+		mesh_instance.visibility_range_end = 420.0
+		mesh_instance.visibility_range_end_margin = 40.0
+		mesh_instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for child in node.get_children():
+		_apply_aircraft_lod(child)
+
 func _process(delta: float) -> void:
+	quality_cooldown = maxf(quality_cooldown - delta, 0.0)
+	quality_frame_time += delta
+	quality_frame_count += 1
+	fps_update_time += delta
+	if fps_update_time >= 0.5:
+		fps_update_time = fmod(fps_update_time, 0.5)
+		if fps_label:
+			fps_label.text = "%d FPS" % Engine.get_frames_per_second()
+	if quality_frame_count >= 60:
+		var sample_time := quality_frame_time
+		var average_fps := float(quality_frame_count) / maxf(sample_time, 0.0001)
+		quality_frame_time = 0.0
+		quality_frame_count = 0
+		if average_fps < 45.0:
+			quality_high_fps_time = 0.0
+			if quality_level < 2 and quality_cooldown <= 0.0:
+				_set_quality_level(quality_level + 1)
+		elif average_fps > 57.0:
+			quality_high_fps_time += sample_time
+			if quality_level > 0 and quality_high_fps_time >= QUALITY_HIGH_FPS_HOLD and quality_cooldown <= 0.0:
+				_set_quality_level(quality_level - 1)
+		else:
+			quality_high_fps_time = 0.0
 	if paused:
 		return
 	time += delta
