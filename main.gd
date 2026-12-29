@@ -216,6 +216,7 @@ const MODEL_PATHS := {
 	"sci-fi-dropship": "res://assets/models/sci-fi-dropship.glb",
 	"cartoon-toy-helicopter": "res://assets/models/cartoon-toy-helicopter.glb",
 }
+const MODEL_YAW_FIX := {"modern-fighter-jet": -0.37}
 
 var model_cache: Dictionary = {}
 
@@ -267,6 +268,7 @@ func make_model_aircraft(model_name: String, tint: Color, target_length: float, 
 		aircraft.rotation.y = PI
 	elif not for_player and not nose_plus_z:
 		aircraft.rotation.y = PI
+	aircraft.rotation.y += MODEL_YAW_FIX.get(model_name, 0.0)
 	_tint_aircraft_meshes(aircraft, tint)
 	wrapper.add_child(aircraft)
 	if model_name == "cartoon-toy-helicopter":
@@ -2141,10 +2143,13 @@ func _process(delta: float) -> void:
 		player.position.y = 10.0
 		player_vel.y = -absf(player_vel.y) * 0.35
 	var lat_accel := (desired.x - player_vel.x) * 0.4
-	var bank := -clampf(player_vel.x * 0.016 + lat_accel * 0.026, -0.48, 0.48)
+	var turn := player_vel.x * 0.012 + lat_accel * 0.010
+	turn = signf(turn) * maxf(absf(turn) - 0.03, 0.0)
+	var bank := -clampf(turn, -0.42, 0.42)
 	if is_heli:
-		bank = -clampf(player_vel.x * 0.05, -0.38, 0.38)
-	bank_smooth = lerpf(bank_smooth, bank, delta * 7.0)
+		bank = -clampf(turn, -0.34, 0.34)
+	var k := 1.0 - exp(-6.0 * delta)
+	bank_smooth = lerpf(bank_smooth, bank, k)
 	var pitch := clampf(player_vel.y * 0.05, -0.35, 0.35)
 	if stalled:
 		pitch = lerpf(pitch, -0.45, delta * 3.0)
@@ -2161,7 +2166,9 @@ func _process(delta: float) -> void:
 		roll_angle = lerpf(roll_angle, 0.0, delta * 10.0)
 	roll_cooldown = maxf(0.0, roll_cooldown - delta)
 	player.rotation.z = bank_smooth + roll_angle
-	player.rotation.y = lerpf(player.rotation.y, clampf(bank_smooth * 0.45, -0.5, 0.5), delta * 5.0)
+	var heading := atan2(-player_vel.x, maxf(airspeed, 1.0))
+	var yaw_target := clampf(heading, -0.15, 0.15)
+	player.rotation.y = lerp_angle(player.rotation.y, yaw_target, k)
 	var pitch_rate := absf(pitch - player.rotation.x) / maxf(delta, 0.001)
 	g_force = clampf(1.0 + absf(lat_accel) * 0.3 + pitch_rate * 0.5 + (4.0 if high_g else 0.0), 0.0, 7.0)
 
@@ -2170,9 +2177,9 @@ func _process(delta: float) -> void:
 		shake = maxf(shake, 0.35)
 	elif airspeed > 48.0:
 		shake = maxf(shake, (airspeed - 48.0) * 0.03)
-	camera.position = Vector3(player.position.x * 0.45 + randf_range(-shake, shake) * 0.35,
+	camera.position = Vector3(player.position.x + randf_range(-shake, shake) * 0.35,
 		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
-	camera.look_at(Vector3(player.position.x * 0.7, player.position.y * 0.7 + 0.4, -30))
+	camera.look_at(Vector3(player.position.x, player.position.y * 0.7 + 0.4, -30))
 	update_world_physics(delta)
 	var fov_target := 68.0 + (airspeed - 34.0) * 0.35 + clampf(absf(bank_smooth) * 11.0, 0.0, 9.0)
 	if high_g:
