@@ -274,34 +274,35 @@ func make_model_aircraft(model_name: String, tint: Color, target_length: float, 
 	var s := target_length / 5.0
 	var rear := target_length * (0.48 if for_player else -0.48)
 	var flames: Array = []
+	var flame_z := rear + (0.08 * s if for_player else -0.08 * s)
 	for sx in [-0.42, 0.42]:
 		var flame := MeshInstance3D.new()
 		var cone := CylinderMesh.new()
-		cone.top_radius = 0.05 * s
-		cone.bottom_radius = 0.155 * s
-		cone.height = 0.95 * s
-		cone.material = mat(Color(1.0, 0.62, 0.15, 0.85), 2.6)
+		cone.top_radius = 0.033 * s
+		cone.bottom_radius = 0.10 * s
+		cone.height = 0.62 * s
+		cone.material = mat(Color(1.0, 0.55, 0.15, 0.85), 2.6)
 		flame.mesh = cone
-		flame.position = Vector3(sx * s, -0.12 * s, rear)
+		flame.position = Vector3(sx * s, -0.12 * s, flame_z)
 		flame.rotation.x = deg_to_rad(90 if for_player else -90)
 		wrapper.add_child(flame)
 		var core := MeshInstance3D.new()
 		var core_mesh := CylinderMesh.new()
-		core_mesh.top_radius = 0.03 * s
-		core_mesh.bottom_radius = 0.08 * s
-		core_mesh.height = 0.5 * s
-		core_mesh.material = mat(Color(1.0, 0.92, 0.65, 0.9), 3.2)
+		core_mesh.top_radius = 0.02 * s
+		core_mesh.bottom_radius = 0.052 * s
+		core_mesh.height = 0.33 * s
+		core_mesh.material = mat(Color(1.0, 0.85, 0.45, 0.9), 3.2)
 		core.mesh = core_mesh
-		core.position = Vector3(sx * s, -0.12 * s, rear)
+		core.position = Vector3(sx * s, -0.12 * s, flame_z)
 		core.rotation.x = flame.rotation.x
 		wrapper.add_child(core)
 		flames.append(flame)
 	wrapper.set_meta("flames", flames)
 	for sx in [-1.0, 1.0]:
-		sphere(wrapper, 0.13 * s, Vector3(sx * target_length * 0.42, 0, 0), mat(Color(1, 0.15, 0.15) if sx < 0 else Color(0.15, 1, 0.3), 2.5))
+		sphere(wrapper, 0.09 * s, Vector3(sx * target_length * 0.30, 0, 0), mat(Color(1, 0.15, 0.15) if sx < 0 else Color(0.15, 1, 0.3), 2.2))
 	if for_player:
 		for sx in [-1.0, 1.0]:
-			add_trail(wrapper, Vector3(sx * target_length * 0.42, 0, 0), Color(1, 1, 1, 0.45), 14, 5.0, 0.3)
+			add_trail(wrapper, Vector3(sx * target_length * 0.30, 0, 0), Color(1, 1, 1, 0.30), 14, 5.0, 0.3)
 	return wrapper
 
 func make_jet(body_color: Color, accent: Color, s := 1.0) -> Node3D:
@@ -396,6 +397,19 @@ func make_heli(body_color: Color, accent: Color, s := 1.0) -> Node3D:
 	sphere(heli, 0.12 * s, Vector3(1.85 * s, 0, 0.55 * s), mat(Color(0.15, 1, 0.3), 2.5))
 	return heli
 
+static var _trail_tex: ImageTexture
+
+func _trail_soft_texture() -> ImageTexture:
+	if _trail_tex == null:
+		var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+		for y in 64:
+			for x in 64:
+				var d := Vector2(x - 31.5, y - 31.5).length() / 31.5
+				var t := clampf(1.0 - d, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1, 1, 1, t * t * (3.0 - 2.0 * t)))
+		_trail_tex = ImageTexture.create_from_image(img)
+	return _trail_tex
+
 func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: float, size := 0.3) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
 	p.amount = amount
@@ -407,8 +421,8 @@ func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: flo
 	pm.initial_velocity_min = vel * 0.5
 	pm.initial_velocity_max = vel
 	pm.gravity = Vector3.ZERO
-	pm.scale_min = 0.25
-	pm.scale_max = 0.7
+	pm.scale_min = 0.15
+	pm.scale_max = 0.45
 	pm.color = color
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(color.r, color.g, color.b, 0.5))
@@ -425,6 +439,7 @@ func add_trail(parent: Node3D, pos: Vector3, color: Color, amount: int, vel: flo
 	quad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	quad_mat.vertex_color_use_as_albedo = true
 	quad_mat.albedo_color = Color(1, 1, 1, 1)
+	quad_mat.albedo_texture = _trail_soft_texture()
 	quad.material = quad_mat
 	p.draw_pass_1 = quad
 	p.position = pos
@@ -1405,6 +1420,7 @@ func explode(pos: Vector3, big := false) -> void:
 	quad.size = Vector2(0.55, 0.55)
 	var spark_mat := mat(Color.WHITE, 2.8)
 	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spark_mat.albedo_texture = _trail_soft_texture()
 	spark_mat.vertex_color_use_as_albedo = true
 	spark_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	quad.material = spark_mat
@@ -1468,6 +1484,8 @@ func explode(pos: Vector3, big := false) -> void:
 	smoke_quad.size = Vector2(2.0, 2.0)
 	var smoke_mat := StandardMaterial3D.new()
 	smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smoke_mat.albedo_texture = _trail_soft_texture()
+	smoke_mat.albedo_color = Color.WHITE
 	smoke_mat.vertex_color_use_as_albedo = true
 	smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1494,7 +1512,10 @@ func explode(pos: Vector3, big := false) -> void:
 	sparks.process_material = spm
 	var spquad := QuadMesh.new()
 	spquad.size = Vector2(0.2, 0.2)
-	spquad.material = mat(Color(1.0, 0.9, 0.5), 3.0)
+	var sp_mat := mat(Color(1.0, 0.9, 0.5), 3.0)
+	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sp_mat.albedo_texture = _trail_soft_texture()
+	spquad.material = sp_mat
 	sparks.draw_pass_1 = spquad
 	sparks.position = pos
 	add_child(sparks)
@@ -1956,10 +1977,10 @@ func _process(delta: float) -> void:
 		player.position.y = 10.0
 		player_vel.y = -absf(player_vel.y) * 0.35
 	var lat_accel := (desired.x - player_vel.x) * 0.4
-	var bank := -clampf(player_vel.x * 0.028 + lat_accel * 0.045, -0.72, 0.72)
+	var bank := -clampf(player_vel.x * 0.016 + lat_accel * 0.026, -0.48, 0.48)
 	if is_heli:
-		bank = -clampf(player_vel.x * 0.05, -0.5, 0.5)
-	bank_smooth = lerpf(bank_smooth, bank, delta * 6.0)
+		bank = -clampf(player_vel.x * 0.05, -0.38, 0.38)
+	bank_smooth = lerpf(bank_smooth, bank, delta * 7.0)
 	var pitch := clampf(player_vel.y * 0.05, -0.35, 0.35)
 	if stalled:
 		pitch = lerpf(pitch, -0.45, delta * 3.0)
