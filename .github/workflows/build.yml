@@ -15,6 +15,11 @@ jobs:
           cp -r /root/.local/share/godot "$HOME/.local/share/"
           cp -r /root/.config/godot "$HOME/.config/"
           ls "$HOME/.local/share/godot/export_templates/"
+      - name: Install Android build-tools 36.1.0
+        run: |
+          SDK=$(ls -d /usr/lib/android-sdk /opt/android-sdk $HOME/Android/Sdk 2>/dev/null | head -1)
+          echo "SDK=$SDK"
+          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "build-tools;36.1.0" || yes | sdkmanager "build-tools;36.1.0"
       - name: Import assets
         run: godot --headless --verbose --editor --quit || true
       - name: Export Android debug APK
