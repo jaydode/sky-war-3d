@@ -622,42 +622,56 @@ func _ready() -> void:
 	for i in 14:
 		var isl := Node3D.new()
 		cylinder(isl, 9.5, 11.0, 1.2, Vector3(0, -2.4, 0), mat(Color(0.93, 0.82, 0.58), 0, 0, 0.95))
-		cylinder(isl, 9.0, 10.0, 4.0, Vector3(0, -0.2, 0), mat(Color(0.45, 0.38, 0.32), 0, 0, 1.0))
-		cylinder(isl, 9.0, 9.4, 1.0, Vector3(0, 2.3, 0), mat(Color(0.13, 0.45, 0.22), 0, 0, 0.9))
-		for t in randi_range(5, 7):
+		cylinder(isl, 8.7, 9.8, 4.0, Vector3(-0.5, -0.2, 0.3), mat(Color(0.45, 0.38, 0.32), 0, 0, 1.0))
+		cylinder(isl, 5.2, 6.5, 3.2, Vector3(5.3, -1.0, -1.7), mat(Color(0.40, 0.34, 0.29), 0, 0, 1.0))
+		cylinder(isl, 9.2, 9.4, 0.45, Vector3(0, 1.95, 0), mat(Color(0.93, 0.82, 0.58), 0, 0, 0.95))
+		sphere(isl, 8.9, Vector3(0, 2.35, 0), mat(Color(0.13, 0.45, 0.22), 0, 0, 0.9), Vector3(1.0, 0.12, 1.0))
+		for t in randi_range(2, 3):
 			var th := randf_range(1.0, 1.8)
 			var ch := randf_range(1.5, 2.5)
 			var tp := Vector3(randf_range(-4.0, 4.0), 3.1, randf_range(-4.0, 4.0))
 			cylinder(isl, 0.14, 0.22, th, tp, mat(Color(0.42, 0.28, 0.15), 0, 0, 0.9))
-			cylinder(isl, 0.0, randf_range(0.8, 1.2), ch, tp + Vector3(0, th * 0.5 + ch * 0.5, 0), mat(Color(randf_range(0.08, 0.17), randf_range(0.35, 0.55), randf_range(0.14, 0.25)), 0, 0, 0.85))
-		for r in 3:
+			if t % 2 == 0:
+				sphere(isl, ch * 0.48, tp + Vector3(0, th * 0.5 + ch * 0.45, 0), mat(Color(randf_range(0.08, 0.17), randf_range(0.35, 0.55), randf_range(0.14, 0.25)), 0, 0, 0.85), Vector3(1.15, 1.35, 1.15))
+			else:
+				cylinder(isl, 0.0, randf_range(0.8, 1.2), ch, tp + Vector3(0, th * 0.5 + ch * 0.5, 0), mat(Color(randf_range(0.08, 0.17), randf_range(0.35, 0.55), randf_range(0.14, 0.25)), 0, 0, 0.85))
+		for r in 2:
 			sphere(isl, randf_range(0.35, 0.7), Vector3(randf_range(-5.0, 5.0), 2.3, randf_range(-5.0, 5.0)), mat(Color(0.46, 0.45, 0.43), 0, 0, 0.95), Vector3(1.0, 0.7, 1.0))
 		isl.scale = Vector3.ONE * randf_range(0.8, 1.6)
 		isl.rotation.y = randf_range(0.0, TAU)
 		isl.position = Vector3(randf_range(-90, 90), -12.5, randf_range(-420, 30))
 		if absf(isl.position.x) < 22:
 			isl.position.x += signf(isl.position.x + 0.1) * 30
+		for child in isl.get_children():
+			if child is MeshInstance3D:
+				child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(isl)
 		islands.append(isl)
 	for i in 9:
 		var mtn := Node3D.new()
-		var mh := randf_range(45.0, 95.0)
+		var mh := randf_range(45.0, 95.0) * 1.8
 		var mr := mh * randf_range(0.55, 0.8)
 		cylinder(mtn, 0.0, mr, mh, Vector3.ZERO, mat(Color(0.36, 0.42, 0.55), 0, 0, 1.0))
-		cylinder(mtn, 0.0, mr / 3.0, mh / 3.0, Vector3(0, mh / 3.0, 0), mat(Color(0.95, 0.97, 1.0), 0, 0, 0.9))
+		cylinder(mtn, 0.0, mr * 0.48, mh * 0.48, Vector3(0, mh * 0.26, 0), mat(Color(0.95, 0.97, 1.0), 0, 0, 0.9))
 		var sh := mh * randf_range(0.35, 0.5)
 		cylinder(mtn, 0.0, mr * 0.45, sh, Vector3(mr * 0.65, -mh * 0.5 + sh * 0.5, mr * 0.15), mat(Color(0.36, 0.42, 0.55), 0, 0, 1.0))
 		mtn.position = Vector3(randf_range(-280, 280), -14.0, randf_range(-760, -540))
+		for child in mtn.get_children():
+			if child is MeshInstance3D:
+				child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mtn)
 	for i in 26:
 		var cloud := Node3D.new()
-		var cm := mat(Color(1, 1, 1, 0.88), 0, 0, 1.0)
-		var um := mat(Color(0.82, 0.87, 0.95, 0.85), 0, 0, 1.0)
+		var cm := mat(Color(0.95, 0.97, 1.0, 0.92), 0, 0, 1.0)
+		cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		for j in 7:
 			if j < 4:
-				sphere(cloud, randf_range(2.4, 4.2), Vector3(j * 3.2 - 4.8, randf_range(-0.6, 0.2), randf_range(-1.5, 1.5)), um, Vector3(1.35, 0.75, 1.05))
+				sphere(cloud, randf_range(2.4, 4.2), Vector3(j * 3.2 - 4.8, randf_range(-0.6, 0.2), randf_range(-1.5, 1.5)), cm, Vector3(1.35, 0.75, 1.05))
 			else:
 				sphere(cloud, randf_range(2.2, 3.8), Vector3((j - 4) * 3.4 - 3.4, randf_range(1.3, 2.3), randf_range(-1.0, 1.0)), cm, Vector3(1.35, 0.75, 1.05))
+		for child in cloud.get_children():
+			if child is MeshInstance3D:
+				child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cloud.scale = Vector3.ONE * randf_range(0.9, 1.9)
 		cloud.position = Vector3(randf_range(-80, 80), randf_range(8, 30), randf_range(-420, 20))
 		add_child(cloud)
@@ -714,32 +728,36 @@ func apply_palette(n: int) -> void:
 			sky_mat.sky_horizon_color = Color(0.9, 0.88, 0.82)
 			sun.light_color = Color(1, 0.98, 0.92)
 			sun.light_energy = 1.25
-			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.28, 0.52))
+			ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.3, 0.56))
 		1:
 			sky_mat.sky_top_color = Color(0.35, 0.25, 0.65)
 			sky_mat.sky_horizon_color = Color(1.0, 0.55, 0.3)
 			sun.light_color = Color(1, 0.65, 0.4)
 			sun.light_energy = 1.35
-			ocean_shader.set_shader_parameter("water_color", Color(0.06, 0.2, 0.44))
+			ocean_shader.set_shader_parameter("water_color", Color(0.08, 0.25, 0.5))
 		2:
 			sky_mat.sky_top_color = Color(0.02, 0.05, 0.18)
 			sky_mat.sky_horizon_color = Color(0.15, 0.25, 0.5)
 			sun.light_color = Color(0.7, 0.8, 1.0)
 			sun.light_energy = 0.85
-			ocean_shader.set_shader_parameter("water_color", Color(0.02, 0.12, 0.3))
+			ocean_shader.set_shader_parameter("water_color", Color(0.035, 0.16, 0.38))
 		3:
 			sky_mat.sky_top_color = Color(0.22, 0.48, 0.85)
 			sky_mat.sky_horizon_color = Color(1.0, 0.8, 0.6)
 			sun.light_color = Color(1, 0.85, 0.65)
 			sun.light_energy = 1.5
-			ocean_shader.set_shader_parameter("water_color", Color(0.03, 0.32, 0.54))
+			ocean_shader.set_shader_parameter("water_color", Color(0.04, 0.34, 0.58))
 	if boss_stage:
-		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.9, 0.25, 0.15), 0.45)
+		sky_mat.sky_top_color = Color(0.10, 0.14, 0.34)
+		sky_mat.sky_horizon_color = Color(0.52, 0.36, 0.42)
+		sky_mat.sky_curve = 0.28
+		sun.light_color = Color(1.0, 0.72, 0.58)
+		sun.light_energy = 1.05
 	ocean_shader.set_shader_parameter("horizon_color", sky_mat.sky_horizon_color)
 	var water_col: Color = ocean_shader.get_shader_parameter("water_color")
 	sky_mat.ground_bottom_color = water_col.darkened(0.4)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	env_ref.fog_light_color = sky_mat.sky_horizon_color
+	env_ref.fog_light_color = sky_mat.sky_horizon_color.darkened(0.25)
 
 # ---------- UI ----------
 func make_button(text: String, font_size := 30) -> Button:
