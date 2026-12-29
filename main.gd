@@ -216,7 +216,7 @@ const MODEL_PATHS := {
 	"sci-fi-dropship": "res://assets/models/sci-fi-dropship.glb",
 	"cartoon-toy-helicopter": "res://assets/models/cartoon-toy-helicopter.glb",
 }
-const MODEL_YAW_FIX := {"modern-fighter-jet": -0.37}
+const MODEL_YAW_FIX := {"modern-fighter-jet": -0.40}
 
 var model_cache: Dictionary = {}
 
@@ -2143,11 +2143,11 @@ func _process(delta: float) -> void:
 		player.position.y = 10.0
 		player_vel.y = -absf(player_vel.y) * 0.35
 	var lat_accel := (desired.x - player_vel.x) * 0.4
-	var turn := player_vel.x * 0.012 + lat_accel * 0.010
-	turn = signf(turn) * maxf(absf(turn) - 0.03, 0.0)
-	var bank := -clampf(turn, -0.42, 0.42)
+	var turn := player_vel.x * 0.008 + lat_accel * 0.006
+	turn = signf(turn) * maxf(absf(turn) - 0.04, 0.0)
+	var bank := -clampf(turn, -0.32, 0.32)
 	if is_heli:
-		bank = -clampf(turn, -0.34, 0.34)
+		bank = -clampf(turn, -0.26, 0.26)
 	var k := 1.0 - exp(-6.0 * delta)
 	bank_smooth = lerpf(bank_smooth, bank, k)
 	var pitch := clampf(player_vel.y * 0.05, -0.35, 0.35)
@@ -2178,8 +2178,8 @@ func _process(delta: float) -> void:
 	elif airspeed > 48.0:
 		shake = maxf(shake, (airspeed - 48.0) * 0.03)
 	camera.position = Vector3(player.position.x + randf_range(-shake, shake) * 0.35,
-		4.2 + player.position.y * 0.35 + randf_range(-shake, shake) * 0.35, 13.5)
-	camera.look_at(Vector3(player.position.x, player.position.y * 0.7 + 0.4, -30))
+		4.2 + player.position.y * 0.75 + randf_range(-shake, shake) * 0.35, 13.5)
+	camera.look_at(Vector3(player.position.x, player.position.y * 0.88 + 0.4, -30))
 	update_world_physics(delta)
 	var fov_target := 68.0 + (airspeed - 34.0) * 0.35 + clampf(absf(bank_smooth) * 11.0, 0.0, 9.0)
 	if high_g:
