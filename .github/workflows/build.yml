@@ -19,7 +19,7 @@ jobs:
         run: |
           SDK=$(ls -d /usr/lib/android-sdk /opt/android-sdk $HOME/Android/Sdk 2>/dev/null | head -1)
           echo "SDK=$SDK"
-          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "build-tools;36.1.0" || yes | sdkmanager "build-tools;36.1.0"
+          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK "build-tools;36.1.0" "platforms;android-36" || yes | sdkmanager "build-tools;36.1.0" "platforms;android-36"
       - name: Import assets
         run: godot --headless --verbose --editor --quit || true
       - name: Export Android debug APK
