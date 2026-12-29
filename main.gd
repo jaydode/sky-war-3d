@@ -764,10 +764,13 @@ func make_button(text: String, font_size := 30) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size = Vector2(460, 64)
-	b.add_theme_font_size_override("font_size", 30)
-	b.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
+	b.add_theme_font_size_override("font_size", font_size)
+	b.add_theme_color_override("font_color", Color.WHITE)
+	b.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+	b.add_theme_constant_override("shadow_offset_x", 2)
+	b.add_theme_constant_override("shadow_offset_y", 2)
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.025, 0.07, 0.16, 0.82)
+	normal.bg_color = Color(0.025, 0.07, 0.16, 0.72)
 	normal.border_color = Color(0.2, 0.65, 1.0, 0.9)
 	normal.set_border_width_all(2)
 	normal.set_corner_radius_all(14)
@@ -842,6 +845,18 @@ func build_ui() -> void:
 	hud_health.custom_minimum_size = Vector2(320, 24)
 	hud_health.position = Vector2(24, 134)
 	hud_health.show_percentage = false
+	var hp_background := StyleBoxFlat.new()
+	hp_background.bg_color = Color(0.015, 0.02, 0.025, 0.94)
+	hp_background.border_color = Color(0.85, 0.92, 1.0, 0.95)
+	hp_background.set_border_width_all(2)
+	hp_background.set_corner_radius_all(4)
+	var hp_fill := StyleBoxFlat.new()
+	hp_fill.bg_color = Color(0.15, 0.9, 0.25, 1.0)
+	hp_fill.border_color = Color(0.85, 0.92, 1.0, 0.95)
+	hp_fill.set_border_width_all(2)
+	hp_fill.set_corner_radius_all(4)
+	hud_health.add_theme_stylebox_override("background", hp_background)
+	hud_health.add_theme_stylebox_override("fill", hp_fill)
 	hud.add_child(hud_health)
 	hud_shield = ProgressBar.new()
 	hud_shield.min_value = 0
@@ -891,19 +906,20 @@ func build_ui() -> void:
 	hud.add_child(pause_btn)
 	lock_ring = MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.9
-	torus.outer_radius = 1.0
+	torus.inner_radius = 2.1
+	torus.outer_radius = 2.2
 	lock_ring.mesh = torus
 	lock_ring_mat = StandardMaterial3D.new()
 	lock_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lock_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	lock_ring_mat.emission_enabled = true
+	lock_ring_mat.emission_energy_multiplier = 5.0
 	lock_ring.material_override = lock_ring_mat
 	lock_ring.visible = false
 	add_child(lock_ring)
 	lead_label = Label.new()
 	lead_label.text = "+"
-	lead_label.add_theme_font_size_override("font_size", 36)
+	lead_label.add_theme_font_size_override("font_size", 40)
 	lead_label.add_theme_color_override("font_color", Color(0.2, 1.0, 0.2))
 	lead_label.visible = false
 	hud.add_child(lead_label)
@@ -1184,6 +1200,10 @@ func update_hud() -> void:
 	hud_coins.text = "Coins: %d" % coins
 	hud_health.max_value = max_health
 	hud_health.value = health
+	var hp_fraction := clampf(hud_health.value / maxf(hud_health.max_value, 1.0), 0.0, 1.0)
+	var hp_fill := hud_health.get_theme_stylebox("fill") as StyleBoxFlat
+	if hp_fill != null:
+		hp_fill.bg_color = Color(0.92, 0.1, 0.06).lerp(Color(0.15, 0.9, 0.25), hp_fraction)
 	hud_shield.visible = shield_max > 0
 	hud_shield.max_value = maxf(shield_max, 1.0)
 	hud_shield.value = shield_hp
@@ -1348,6 +1368,46 @@ func difficulty() -> float:
 		return 1.0 + (stage - 1) * 0.22
 	return 1.0 + (wave - 1) * 0.18
 
+class EnemyMarker:
+	extends Sprite3D
+
+	func _init() -> void:
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+		gradient.colors = PackedColorArray([
+			Color(1.0, 0.16, 0.1, 1.0),
+			Color(1.0, 0.04, 0.02, 0.85),
+			Color(1.0, 0.0, 0.0, 0.0)
+		])
+		var soft_texture := GradientTexture2D.new()
+		soft_texture.gradient = gradient
+		soft_texture.width = 32
+		soft_texture.height = 32
+		soft_texture.fill = GradientTexture2D.FILL_RADIAL
+		soft_texture.fill_from = Vector2(0.5, 0.5)
+		soft_texture.fill_to = Vector2(0.5, 0.0)
+		texture = soft_texture
+		pixel_size = 0.04
+		billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		no_depth_test = true
+		shaded = false
+		visible = false
+
+	func _process(_delta: float) -> void:
+		var parent := get_parent() as Node3D
+		if parent == null:
+			visible = false
+			return
+		visible = parent.global_position.z < -55.0
+		if not visible:
+			return
+		var camera := get_viewport().get_camera_3d()
+		if camera == null:
+			return
+		var distance := global_position.distance_to(camera.global_position)
+		scale = Vector3.ONE * clampf(distance * 0.018, 0.8, 4.5)
+
+
 func spawn_enemy(is_boss := false) -> void:
 	var diff := difficulty()
 	var kind := "jet"
@@ -1401,6 +1461,12 @@ func spawn_enemy(is_boss := false) -> void:
 	var x := 0.0 if is_boss else randf_range(-14, 14)
 	var y := randf_range(-3, 8)
 	node.position = Vector3(x, y, -170)
+	if kind == "jet" or kind == "drone" or kind == "heli":
+		node.scale *= 1.15
+	node.set_meta("base_scale", node.scale)
+	var marker := EnemyMarker.new()
+	marker.position = Vector3(0.0, 7.0 if is_boss else 3.2, 0.0)
+	node.add_child(marker)
 	add_child(node)
 	var e := {
 		"node": node, "kind": kind, "hp": hp, "max_hp": hp, "speed": speed,
@@ -1763,6 +1829,11 @@ func hit_enemy(index: int, dmg: float) -> void:
 	if e.boss:
 		boss_bar.value = clampf(e.hp / e.max_hp * 100.0, 0, 100)
 	if e.hp > 0:
+		if is_instance_valid(e.node):
+			var base_scale: Vector3 = e.node.get_meta("base_scale", e.node.scale)
+			var pulse: Tween = e.node.create_tween()
+			pulse.tween_property(e.node, "scale", base_scale * 1.12, 0.055)
+			pulse.tween_property(e.node, "scale", base_scale, 0.11)
 		return
 	explode(e.node.position, e.boss or e.kind == "bomber")
 	score += int(e.reward)
