@@ -554,8 +554,8 @@ func _ready() -> void:
 	sun.rotation_degrees = Vector3(-48, -35, 0)
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 260.0
-	sun.shadow_blur = 1.2
+	sun.directional_shadow_max_distance = 140.0
+	sun.shadow_blur = 1.0
 	sun.light_angular_distance = 0.6
 	add_child(sun)
 	camera = Camera3D.new()
@@ -566,8 +566,8 @@ func _ready() -> void:
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(600, 900)
-	plane.subdivide_width = 96
-	plane.subdivide_depth = 96
+	plane.subdivide_width = 48
+	plane.subdivide_depth = 48
 	ocean.mesh = plane
 	ocean_mat = mat(Color(0.04, 0.35, 0.62), 0.0, 0.25, 0.25)
 	var osh := Shader.new()
@@ -1211,6 +1211,7 @@ func start_run(run_mode: String, stage_num: int) -> void:
 	player.visible = true
 	player.position = Vector3.ZERO
 	target_pos = Vector2.ZERO
+	player.rotation = Vector3.ZERO
 	lock_target = {}
 	lock_progress = 0.0
 	was_locked = false
@@ -1382,7 +1383,7 @@ func explode(pos: Vector3, big := false) -> void:
 	fire_tween.tween_property(fire_mat, "albedo_color", Color(0.3, 0.015, 0.005, 0.0), 0.55)
 	effects.append({"node": fireball, "ttl": 0.6})
 	var p := GPUParticles3D.new()
-	p.amount = 120 if big else 60
+	p.amount = 70 if big else 34
 	p.lifetime = 0.9
 	p.one_shot = true
 	p.explosiveness = 0.95
@@ -1434,16 +1435,17 @@ func explode(pos: Vector3, big := false) -> void:
 	shock_tween.tween_property(shock_ring, "scale", Vector3.ONE * (14.0 if big else 8.0), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	shock_tween.tween_property(shock_mat, "albedo_color:a", 0.0, 0.55)
 	effects.append({"node": shock_ring, "ttl": 0.6})
-	var flash := OmniLight3D.new()
-	flash.light_color = Color(1.0, 0.6, 0.2)
-	flash.light_energy = 16.0 if big else 11.0
-	flash.omni_range = 42.0 if big else 30.0
-	flash.position = pos
-	add_child(flash)
-	create_tween().tween_property(flash, "light_energy", 0.0, 0.32)
-	effects.append({"node": flash, "ttl": 0.34})
+	if big:
+		var flash := OmniLight3D.new()
+		flash.light_color = Color(1.0, 0.6, 0.2)
+		flash.light_energy = 16.0
+		flash.omni_range = 42.0
+		flash.position = pos
+		add_child(flash)
+		create_tween().tween_property(flash, "light_energy", 0.0, 0.32)
+		effects.append({"node": flash, "ttl": 0.34})
 	var smoke := GPUParticles3D.new()
-	smoke.amount = 24 if big else 14
+	smoke.amount = 16 if big else 10
 	smoke.lifetime = 2.0 if big else 1.6
 	smoke.one_shot = true
 	smoke.explosiveness = 0.9
@@ -1475,14 +1477,6 @@ func explode(pos: Vector3, big := false) -> void:
 	add_child(smoke)
 	smoke.emitting = true
 	effects.append({"node": smoke, "ttl": 2.2})
-	var smquad := QuadMesh.new()
-	smquad.size = Vector2(1.1, 1.1)
-	smquad.material = mat(Color(0.35, 0.35, 0.35, 0.5), 0.0)
-	smoke.draw_pass_1 = smquad
-	smoke.position = pos
-	add_child(smoke)
-	smoke.emitting = true
-	effects.append({"node": smoke, "ttl": 1.8})
 	var sparks := GPUParticles3D.new()
 	sparks.amount = 14
 	sparks.lifetime = 0.5
@@ -1506,28 +1500,6 @@ func explode(pos: Vector3, big := false) -> void:
 	add_child(sparks)
 	sparks.emitting = true
 	effects.append({"node": sparks, "ttl": 0.8})
-	var ring := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.85
-	torus.outer_radius = 1.0
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_color = Color(1.0, 0.85, 0.6, 0.8)
-	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(1.0, 0.7, 0.35)
-	ring_mat.emission_energy_multiplier = 2.5
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	torus.material = ring_mat
-	ring.mesh = torus
-	ring.position = pos
-	ring.scale = Vector3(0.5, 0.5, 0.5)
-	ring.rotation_degrees.x = 90.0
-	add_child(ring)
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(ring, "scale", Vector3(7.0, 7.0, 2.5), 0.55).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.55)
-	effects.append({"node": ring, "ttl": 0.7})
 	snd_boom.play()
 
 func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
@@ -1905,7 +1877,8 @@ func _process(delta: float) -> void:
 	for i in range(effects.size() - 1, -1, -1):
 		effects[i].ttl -= delta
 		if effects[i].ttl <= 0:
-			effects[i].node.queue_free()
+			if is_instance_valid(effects[i].node):
+				effects[i].node.queue_free()
 			effects.remove_at(i)
 	if player_rotor:
 		player_rotor.rotation.y += delta * 28.0
@@ -1983,9 +1956,9 @@ func _process(delta: float) -> void:
 		player.position.y = 10.0
 		player_vel.y = -absf(player_vel.y) * 0.35
 	var lat_accel := (desired.x - player_vel.x) * 0.4
-	var bank := -clampf(player_vel.x * 0.05 + lat_accel * 0.1, -1.05, 1.05)
+	var bank := -clampf(player_vel.x * 0.028 + lat_accel * 0.045, -0.72, 0.72)
 	if is_heli:
-		bank = -clampf(player_vel.x * 0.05, -0.7, 0.7)
+		bank = -clampf(player_vel.x * 0.05, -0.5, 0.5)
 	bank_smooth = lerpf(bank_smooth, bank, delta * 6.0)
 	var pitch := clampf(player_vel.y * 0.05, -0.35, 0.35)
 	if stalled:
@@ -2078,11 +2051,6 @@ func _process(delta: float) -> void:
 			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true)
 		var flash_node := Node3D.new()
 		sphere(flash_node, 0.42, Vector3.ZERO, mat(Color(1.0, 0.8, 0.3), 4.0), Vector3(1.6, 0.7, 1.0))
-		var flash_light := OmniLight3D.new()
-		flash_light.light_color = Color(1.0, 0.75, 0.35)
-		flash_light.light_energy = 2.2
-		flash_light.omni_range = 9.0
-		flash_node.add_child(flash_light)
 		flash_node.position = player.position + Vector3(0, -0.1, -1.4)
 		add_child(flash_node)
 		effects.append({"node": flash_node, "ttl": 0.05})
