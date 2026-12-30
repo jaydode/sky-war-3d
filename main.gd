@@ -1639,6 +1639,16 @@ func explode(pos: Vector3, big := false) -> void:
 	effects.append({"node": sparks, "ttl": 0.8})
 	snd_boom.play()
 
+func enemy_aim_vel(from: Vector3, speed_z: float) -> Vector3:
+	var t := clampf((0.0 - from.z) / speed_z, 0.15, 3.0)
+	var target := player.position + Vector3(player_vel.x, player_vel.y, 0.0) * t
+	var v := (target - from) / t
+	v.z = speed_z
+	v.y += 1.75 * t
+	v.x = clampf(v.x, -32.0, 32.0) + randf_range(-3.0, 3.0)
+	v.y = clampf(v.y, -32.0, 32.0) + randf_range(-3.0, 3.0)
+	return v
+
 func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
 	var node := Node3D.new()
 	var color := Color(1.0, 0.85, 0.25) if friendly else Color(1.0, 0.2, 0.25)
@@ -2264,7 +2274,8 @@ func _process(delta: float) -> void:
 		if gun_level >= 4:
 			offsets.append(0.0)
 		for off in offsets:
-			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true)
+			var bv := Vector3(player_vel.x - float(off) * 150.0 / 90.0 + randf_range(-1.6, 1.6), player_vel.y + randf_range(-1.6, 1.6), -(150.0 + (airspeed - 34.0) * 0.5))
+			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true, bv)
 		var flash_node := Node3D.new()
 		sphere(flash_node, 0.42, Vector3.ZERO, mat(Color(1.0, 0.8, 0.3), 4.0), Vector3(1.6, 0.7, 1.0))
 		flash_node.position = player.position + Vector3(0, -0.1, -1.4)
@@ -2388,14 +2399,16 @@ func _process(delta: float) -> void:
 			e.shoot = randf_range(1.4, 2.8) / difficulty()
 			if e.boss:
 				e.shoot *= 0.6
+				var from_pos := n.position + Vector3(0, -0.5, 3)
 				for spread in [-14.0, 0.0, 14.0]:
-					fire_bullet(n.position + Vector3(spread * 0.18, -0.5, 3), false, Vector3(spread, 0, 62))
+					fire_bullet(n.position + Vector3(spread * 0.18, -0.5, 3), false, enemy_aim_vel(from_pos, 62.0) + Vector3(spread, 0, 0))
 			elif e.kind == "bomber":
+				var from_pos := n.position + Vector3(0, -0.5, 3)
 				for spread in [-9.0, 9.0]:
-					fire_bullet(n.position + Vector3(0, -0.5, 3), false, Vector3(spread, 0, 58))
+					fire_bullet(from_pos, false, enemy_aim_vel(from_pos, 58.0) + Vector3(spread, 0, 0))
 			else:
-				fire_bullet(n.position + Vector3(-2.5, 0, 2), false)
-				fire_bullet(n.position + Vector3(2.5, 0, 2), false)
+				fire_bullet(n.position + Vector3(-2.5, 0, 2), false, enemy_aim_vel(n.position + Vector3(-2.5, 0, 2), 62.0))
+				fire_bullet(n.position + Vector3(2.5, 0, 2), false, enemy_aim_vel(n.position + Vector3(2.5, 0, 2), 62.0))
 		if not e.has("msl_timer"):
 			e.msl_timer = randf_range(1.5, 3.5)
 		if e.kind in ["boss", "bomber", "heli"] and n.position.z > -140 and n.position.z < -35:
@@ -2464,13 +2477,14 @@ func _process(delta: float) -> void:
 	var gun_damage := (0.8 + gun_level * 0.35) * float(p.damage)
 	for i in range(bullets.size() - 1, -1, -1):
 		var b: Dictionary = bullets[i]
+		var prev_pos: Vector3 = b.node.position
 		b.vel.y -= 3.5 * delta
 		b.vel.x += wind.x * delta * 0.35
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z < -190
 		if not dead:
 			for j in range(enemies.size() - 1, -1, -1):
-				if b.node.position.distance_to(enemies[j].node.position) < enemies[j].radius:
+				if Geometry3D.get_closest_point_to_segment(enemies[j].node.position, prev_pos, b.node.position).distance_to(enemies[j].node.position) < enemies[j].radius:
 					dead = true
 					hit_enemy(j, gun_damage)
 					break
@@ -2535,10 +2549,11 @@ func _process(delta: float) -> void:
 			wrecks.remove_at(wi)
 	for i in range(enemy_bullets.size() - 1, -1, -1):
 		var b: Dictionary = enemy_bullets[i]
+		var prev_pos: Vector3 = b.node.position
 		b.vel.y -= 3.5 * delta
 		b.node.position += b.vel * delta
 		var dead: bool = b.node.position.z > 20
-		if not dead and b.node.position.distance_to(player.position) < 2.6:
+		if not dead and Geometry3D.get_closest_point_to_segment(player.position, prev_pos, b.node.position).distance_to(player.position) < 2.6:
 			dead = true
 			if not (rolling and randf() < 0.65):
 				damage_player(7.0 * difficulty())
