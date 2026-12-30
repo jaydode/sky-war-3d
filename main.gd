@@ -1275,6 +1275,38 @@ func deploy_flares() -> void:
 		flares.append({"node": flare_node, "vel": vel, "ttl": 2.2})
 		add_trail(flare_node, Vector3.ZERO, Color(1, 0.3, 0.03, 0.7), 8, 2.0, 0.3)
 
+func hide_combat_fx() -> void:
+	if is_instance_valid(lock_ring): lock_ring.visible = false
+	if is_instance_valid(lead_label): lead_label.visible = false
+	if is_instance_valid(pullup_label): pullup_label.visible = false
+	if is_instance_valid(stall_label): stall_label.visible = false
+	if is_instance_valid(alert_label): alert_label.visible = false
+	if is_instance_valid(cloud_overlay): cloud_overlay.color.a = 0.0
+	if is_instance_valid(speed_lines): speed_lines.emitting = false
+	if is_instance_valid(damage_smoke): damage_smoke.emitting = false
+	lock_target = {}
+	lock_progress = 0.0
+	boost_held = false
+	brake_held = false
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if playing and not game_over and not paused:
+			paused = true
+			show_screen("pause")
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if playing and not game_over:
+			if paused:
+				paused = false
+				show_screen("")
+			else:
+				paused = true
+				show_screen("pause")
+		else:
+			var main_screen = screens.get("main")
+			if main_screen == null or not main_screen.visible:
+				to_menu()
+
 func to_menu() -> void:
 	if mode == "survival" and score > best_survival: best_survival = score
 	save_game()
@@ -1283,6 +1315,7 @@ func to_menu() -> void:
 	game_over = false
 	mode = "menu"
 	clear_entities()
+	hide_combat_fx()
 	build_player()
 	player.visible = true
 	player.position = Vector3.ZERO
@@ -1841,6 +1874,7 @@ func damage_player(amount: float) -> void:
 		explode(player.position, true)
 		player.visible = false
 		boss_bar.visible = false
+		hide_combat_fx()
 		if mode == "survival" and score > best_survival:
 			best_survival = score
 		save_game()
@@ -1854,6 +1888,7 @@ func damage_player(amount: float) -> void:
 func stage_complete() -> void:
 	if not playing: return
 	playing = false
+	hide_combat_fx()
 	var bonus := 60 + stage * 25 + (200 if stage % 3 == 0 else 0)
 	coins += bonus
 	if stage >= unlocked_stage and stage < TOTAL_STAGES:
