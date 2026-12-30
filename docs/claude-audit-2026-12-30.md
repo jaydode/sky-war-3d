@@ -1,0 +1,2 @@
+# Claude audit 2026-12-30 (chat 58f190b0)
+Full findings implemented in v5.4. Key: 1 flight velocity damping bug (top speed 5 vs 24), 2 debris big explosions, 3 bullet allocs, 4 stage complete twice, 5 touch double, 6 sea crash unreachable, 7 missile evasion bank threshold, 8 hangar free() locked, 9 gun convergence, 10 enemy aim, 11 delta clamp, 12 auto-pause/back, 13 save on quit, 14 hide combat fx, 15 brake stall, 16 damage smoke churn, 17 preload/tint cache, 18 missile timer, 19 fog density, minors table in chat history.
