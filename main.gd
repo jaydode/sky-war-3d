@@ -210,13 +210,13 @@ func cylinder(parent: Node3D, r_top: float, r_bottom: float, height: float, pos:
 	return mi
 
 const MODEL_PATHS := {
-	"modern-fighter-jet": "res://assets/models/modern-fighter-jet.glb",
+	"stealth-fighter-jet": "res://assets/models/stealth-fighter-jet.glb",
 	"low-poly-fighter-jet": "res://assets/models/low-poly-fighter-jet.glb",
 	"vtol-fixed-wing-drone": "res://assets/models/vtol-fixed-wing-drone.glb",
 	"sci-fi-dropship": "res://assets/models/sci-fi-dropship.glb",
 	"cartoon-toy-helicopter": "res://assets/models/cartoon-toy-helicopter.glb",
 }
-const MODEL_YAW_FIX := {"modern-fighter-jet": -0.40}
+const MODEL_YAW_FIX := {}
 
 var model_cache: Dictionary = {}
 
@@ -703,14 +703,14 @@ func build_player() -> void:
 		player = make_heli(p.color, p.accent)
 		player_rotor = player.get_meta("rotor")
 	else:
-		var tint := Color(0.8, 0.85, 0.92)
+		var tint := Color(1.25, 1.3, 1.4)
 		var length := 6.2
 		if selected_plane == 1:
-			tint = Color(0.45, 0.48, 0.58)
+			tint = Color(0.75, 0.8, 0.95)
 		elif selected_plane == 2:
-			tint = Color(0.62, 0.68, 0.55)
+			tint = Color(0.95, 1.05, 0.85)
 			length = 7.6
-		player = make_model_aircraft("modern-fighter-jet", tint, length, true, true)
+		player = make_model_aircraft("stealth-fighter-jet", tint, length, true, true)
 		player_rotor = null
 	player.position = Vector3.ZERO
 	add_child(player)
