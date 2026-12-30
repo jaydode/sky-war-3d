@@ -1948,8 +1948,6 @@ func update_world_physics(delta: float) -> void:
 	# Ground / island collision + cushion
 	crash_cooldown = maxf(crash_cooldown - delta, 0.0)
 	var hit_ground := false
-	if player.position.y <= -8.0 and player_vel.y < -6.0:
-		hit_ground = true
 	for isl in islands:
 		var dx: float = player.position.x - isl.position.x
 		var dz: float = player.position.z - isl.position.z
@@ -2005,13 +2003,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var vp := get_viewport().get_visible_rect().size
 		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
-		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
+		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -9.0, 9.0)
 	elif event is InputEventMouseButton:
 		dragging = event.pressed
 	elif event is InputEventMouseMotion and dragging:
 		var vp := get_viewport().get_visible_rect().size
 		target_pos.x = clampf(target_pos.x + event.relative.x / vp.x * 34.0, -15.0, 15.0)
-		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -7.0, 9.0)
+		target_pos.y = clampf(target_pos.y - event.relative.y / vp.y * 22.0, -9.0, 9.0)
 
 
 func _set_quality_level(level: int) -> void:
@@ -2143,11 +2141,10 @@ func _process(delta: float) -> void:
 	var to_target_pos := target_pos - Vector2(player.position.x, player.position.y)
 	var desired := (to_target_pos * 3.2).limit_length(max_vel)
 	var turn_mult := 1.9 if high_g else 1.0
-	var accel := (30.0 if is_heli else 26.0 / maxf(speed_stat, 0.5)) * turn_mult * control
-	player_vel = player_vel.move_toward(desired, accel * delta)
-	player_vel *= pow(0.86 if is_heli else 0.92, delta * 60.0)
+	var accel := (80.0 if is_heli else 90.0 * speed_stat) * (1.0 + engine_level * 0.12) * turn_mult * control
 	if stalled:
-		player_vel.y -= 9.0 * delta
+		desired.y -= 9.0
+	player_vel = player_vel.move_toward(desired, accel * delta)
 	if roll_timer > 0.0:
 		player_vel.x += roll_dir * 48.0 * delta
 	player.position.x += player_vel.x * delta
@@ -2160,7 +2157,12 @@ func _process(delta: float) -> void:
 		player_vel.x = -absf(player_vel.x) * 0.35
 	if player.position.y < -8.0:
 		player.position.y = -8.0
+		var impact := -player_vel.y
 		player_vel.y = absf(player_vel.y) * 0.35
+		if impact > 6.0 and crash_cooldown <= 0.0:
+			crash_cooldown = 1.5
+			damage_player(30)
+			shake = 1.0
 	elif player.position.y > 10.0:
 		player.position.y = 10.0
 		player_vel.y = -absf(player_vel.y) * 0.35
@@ -2549,7 +2551,7 @@ func _process(delta: float) -> void:
 		var em: Dictionary = enemy_missiles[i]
 		em.age = float(em.age) + delta
 		em.speed = minf(float(em.speed) + 26.0 * delta, 78.0)
-		if not em.evaded and em.node.position.distance_to(player.position) < 26.0 and (absf(bank_smooth) > 0.75 or rolling):
+		if not em.evaded and em.node.position.distance_to(player.position) < 26.0 and (absf(player_vel.x) > 14.0 or rolling):
 			em.evaded = true
 		if not em.has_decoy:
 			for flare in flares:
