@@ -143,18 +143,18 @@ func load_game() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://skywar_save.cfg") != OK:
 		return
-	coins = int(cfg.get_value("progress", "coins", 0))
-	unlocked_stage = int(cfg.get_value("progress", "unlocked_stage", 1))
+	coins = maxi(0, int(cfg.get_value("progress", "coins", 0)))
+	unlocked_stage = clampi(int(cfg.get_value("progress", "unlocked_stage", 1)), 1, TOTAL_STAGES)
 	best_survival = int(cfg.get_value("progress", "best_survival", 0))
 	selected_plane = clampi(int(cfg.get_value("progress", "selected_plane", 0)), 0, PLANES.size() - 1)
 	var owned = cfg.get_value("progress", "owned_planes", owned_planes)
 	if owned is Array and owned.size() == PLANES.size():
 		owned_planes = owned
-	gun_level = int(cfg.get_value("upgrades", "gun", 1))
-	missile_level = int(cfg.get_value("upgrades", "missile", 1))
-	armor_level = int(cfg.get_value("upgrades", "armor", 0))
-	engine_level = int(cfg.get_value("upgrades", "engine", 0))
-	shield_level = int(cfg.get_value("upgrades", "shield", 0))
+	gun_level = clampi(int(cfg.get_value("upgrades", "gun", 1)), 1, 4)
+	missile_level = clampi(int(cfg.get_value("upgrades", "missile", 1)), 1, 3)
+	armor_level = clampi(int(cfg.get_value("upgrades", "armor", 0)), 0, 4)
+	engine_level = clampi(int(cfg.get_value("upgrades", "engine", 0)), 0, 3)
+	shield_level = clampi(int(cfg.get_value("upgrades", "shield", 0)), 0, 3)
 
 # ---------- Mesh helpers ----------
 func mat(color: Color, emission := 0.0, metallic := 0.0, rough := 0.6) -> StandardMaterial3D:
@@ -552,7 +552,7 @@ func _ready() -> void:
 	env_ref.tonemap_exposure = 1.15
 	env_ref.tonemap_white = 6.0
 	env_ref.fog_enabled = true
-	env_ref.fog_density = 0.0035
+	env_ref.fog_density = 0.008
 	env_ref.fog_mode = Environment.FOG_MODE_DEPTH
 	env_ref.fog_depth_begin = 90.0
 	env_ref.fog_depth_end = 520.0
@@ -576,6 +576,7 @@ func _ready() -> void:
 	fps_label.add_theme_font_size_override("font_size", 14)
 	fps_label.text = "%d FPS" % Engine.get_frames_per_second()
 	fps_canvas.add_child(fps_label)
+	fps_label.visible = OS.is_debug_build()
 	env_ref.glow_hdr_threshold = 0.85
 	env_ref.glow_strength = 0.9
 	env_ref.set("glow_levels/3", 0.9)
@@ -822,7 +823,7 @@ func make_screen(name: String) -> VBoxContainer:
 func clear_box(vbox: VBoxContainer) -> void:
 	for c in vbox.get_children():
 		vbox.remove_child(c)
-		c.free()
+		c.queue_free()
 
 func build_ui() -> void:
 	hud = CanvasLayer.new()
@@ -976,7 +977,7 @@ func build_ui() -> void:
 	pullup_label.add_theme_constant_override("shadow_offset_x",2)
 	pullup_label.add_theme_constant_override("shadow_offset_y",2)
 	pullup_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	pullup_label.position = Vector2(0, -70)
+	pullup_label.position = Vector2(-55, -70)
 	pullup_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pullup_label.visible = false
 	hud.add_child(pullup_label)
@@ -1254,6 +1255,8 @@ func deploy_flares() -> void:
 		add_trail(flare_node, Vector3.ZERO, Color(1, 0.3, 0.03, 0.7), 8, 2.0, 0.3)
 
 func to_menu() -> void:
+	if mode == "survival" and score > best_survival: best_survival = score
+	save_game()
 	playing = false
 	paused = false
 	game_over = false
@@ -1809,6 +1812,7 @@ func damage_player(amount: float) -> void:
 			func() -> void: start_run(retry_mode, retry_stage))
 
 func stage_complete() -> void:
+	if not playing: return
 	playing = false
 	var bonus := 60 + stage * 25 + (200 if stage % 3 == 0 else 0)
 	coins += bonus
@@ -1824,7 +1828,7 @@ func stage_complete() -> void:
 		func() -> void: start_run("campaign", stage if finished_all else next_stage))
 
 func hit_enemy(index: int, dmg: float) -> void:
-	if index < 0 or index >= enemies.size():
+	if not playing or index < 0 or index >= enemies.size():
 		return
 	var e: Dictionary = enemies[index]
 	e.hp -= dmg
@@ -1846,6 +1850,9 @@ func hit_enemy(index: int, dmg: float) -> void:
 	var was_boss: bool = e.boss
 	var spawn_wreck: bool = (not was_boss) and (randf() < 0.70)
 	if spawn_wreck:
+		for ch in e.node.get_children():
+			if ch is EnemyMarker:
+				ch.queue_free()
 		var wvel: Vector3 = e.vel if e.has("vel") else Vector3(0.0, 0.0, e.speed)
 		var wreck_dict: Dictionary = {
 			"node": e.node,
@@ -1882,6 +1889,16 @@ func hit_enemy(index: int, dmg: float) -> void:
 		show_center("BOSS DESTROYED")
 		get_tree().create_timer(1.5).timeout.connect(func() -> void:
 			if playing and not game_over: show_center(""))
+		boss_spawned = false
+		if mode == "survival":
+			if kills % 12 == 0:
+				wave += 1
+				apply_palette(wave)
+				show_center("WAVE %d" % wave)
+				get_tree().create_timer(1.4).timeout.connect(func() -> void:
+					if playing and not game_over: show_center(""))
+			if kills % 30 == 0 and boss.is_empty():
+				spawn_enemy(true)
 	elif mode == "campaign":
 		stage_kills += 1
 		if stage_kills >= stage_target:
@@ -1969,8 +1986,8 @@ func update_world_physics(delta: float) -> void:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		tm.material = mat
 		ring.mesh = tm
-		ring.global_position = player.position
 		add_child(ring)
+		ring.global_position = player.position
 		var tw := create_tween()
 		tw.tween_property(ring, "scale", Vector3(9,9,9), 0.6)
 		tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.6)
@@ -1980,6 +1997,8 @@ func update_world_physics(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not playing or paused:
+		return
+	if event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
 	if event is InputEventScreenTouch:
 		dragging = event.pressed
@@ -2000,6 +2019,8 @@ func _set_quality_level(level: int) -> void:
 	get_viewport().scaling_3d_scale = QUALITY_SCALES[quality_level]
 	if env_ref:
 		env_ref.glow_enabled = quality_level == 0
+	if sun:
+		sun.shadow_enabled = quality_level < 2
 	quality_cooldown = 3.0
 	quality_high_fps_time = 0.0
 
@@ -2043,6 +2064,7 @@ func _process(delta: float) -> void:
 				_set_quality_level(quality_level - 1)
 		else:
 			quality_high_fps_time = 0.0
+	delta = minf(delta, 0.05)
 	if paused:
 		return
 	time += delta
@@ -2098,7 +2120,7 @@ func _process(delta: float) -> void:
 	elif boost_held:
 		target_airspeed = 58.0
 	elif brake_held:
-		target_airspeed = 17.0
+		target_airspeed = 22.0
 	airspeed = move_toward(airspeed, target_airspeed, (14.0 if is_heli else 22.0) * delta)
 	var high_g := boost_held and brake_held and not is_heli
 	if high_g:
@@ -2249,7 +2271,7 @@ func _process(delta: float) -> void:
 		snd_shoot.play()
 	update_lock(delta)
 	missile_timer -= delta
-	if missile_timer <= 0:
+	if missile_timer <= 0 and lock_progress >= 1.0 and not lock_target.is_empty() and enemies.has(lock_target):
 		missile_timer = 3.4 - missile_level * 0.45
 		fire_missiles()
 
