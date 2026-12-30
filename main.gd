@@ -48,6 +48,10 @@ var spawn_timer := 0.0
 var shoot_timer := 0.0
 var missile_timer := 0.0
 var smoke_timer := 0.0
+var bullet_proto_friendly: Node3D
+var bullet_proto_enemy: Node3D
+var muzzle_proto: Node3D
+var damage_smoke: GPUParticles3D
 var boss: Dictionary = {}
 var lock_target: Dictionary = {}
 var lock_progress := 0.0
@@ -219,6 +223,7 @@ const MODEL_PATHS := {
 const MODEL_YAW_FIX := {}
 
 var model_cache: Dictionary = {}
+var tint_cache: Dictionary = {}
 
 func load_model(model_name: String) -> PackedScene:
 	if model_cache.has(model_name):
@@ -237,18 +242,32 @@ func _tint_aircraft_meshes(node: Node, tint: Color) -> void:
 			var mesh_instance := child as MeshInstance3D
 			var base_material: Material = mesh_instance.material_override
 			if base_material:
-				var tinted := base_material.duplicate() as StandardMaterial3D
-				if tinted:
-					tinted.albedo_color = tint
-					mesh_instance.material_override = tinted
+				var key := str(base_material.get_instance_id()) + "|" + str(tint)
+				if tint_cache.has(key):
+					var cached := tint_cache[key] as StandardMaterial3D
+					if cached:
+						mesh_instance.material_override = cached
+				else:
+					var tinted := base_material.duplicate() as StandardMaterial3D
+					if tinted:
+						tinted.albedo_color = tint
+						tint_cache[key] = tinted
+						mesh_instance.material_override = tinted
 			else:
 				for surface in mesh_instance.get_surface_override_material_count():
 					var surface_material := mesh_instance.get_active_material(surface)
 					if surface_material is StandardMaterial3D:
-						var tinted := surface_material.duplicate() as StandardMaterial3D
-						if tinted:
-							tinted.albedo_color = tint
-							mesh_instance.set_surface_override_material(surface, tinted)
+						var skey := str(surface_material.get_instance_id()) + "|" + str(tint)
+						if tint_cache.has(skey):
+							var scached := tint_cache[skey] as StandardMaterial3D
+							if scached:
+								mesh_instance.set_surface_override_material(surface, scached)
+						else:
+							var tinted := surface_material.duplicate() as StandardMaterial3D
+							if tinted:
+								tinted.albedo_color = tint
+								tint_cache[skey] = tinted
+								mesh_instance.set_surface_override_material(surface, tinted)
 		_tint_aircraft_meshes(child, tint)
 
 func make_model_aircraft(model_name: String, tint: Color, target_length: float, nose_plus_z: bool, for_player: bool) -> Node3D:
@@ -538,6 +557,8 @@ const QUALITY_HIGH_FPS_HOLD: float = 5.0
 func _ready() -> void:
 	randomize()
 	load_game()
+	for model_name in MODEL_PATHS:
+		load_model(model_name)
 	Engine.max_physics_steps_per_frame = 4
 	env_ref = Environment.new()
 	var sky := Sky.new()
@@ -1649,11 +1670,20 @@ func enemy_aim_vel(from: Vector3, speed_z: float) -> Vector3:
 	v.y = clampf(v.y, -32.0, 32.0) + randf_range(-3.0, 3.0)
 	return v
 
-func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
+func _make_bullet_proto(friendly: bool) -> Node3D:
 	var node := Node3D.new()
 	var color := Color(1.0, 0.85, 0.25) if friendly else Color(1.0, 0.2, 0.25)
 	cylinder(node, 0.045, 0.045, 2.6, Vector3.ZERO, mat(color, 3.2), Vector3(deg_to_rad(90), 0, 0))
 	sphere(node, 0.11, Vector3(0, 0, -1.15 if friendly else 1.15), mat(color, 3.2))
+	_set_mesh_shadows(node, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	return node
+
+func fire_bullet(from: Vector3, friendly: bool, vel := Vector3.ZERO) -> void:
+	if friendly and bullet_proto_friendly == null:
+		bullet_proto_friendly = _make_bullet_proto(true)
+	if not friendly and bullet_proto_enemy == null:
+		bullet_proto_enemy = _make_bullet_proto(false)
+	var node := (bullet_proto_friendly if friendly else bullet_proto_enemy).duplicate() as Node3D
 	node.position = from
 	add_child(node)
 	if vel == Vector3.ZERO:
@@ -1868,6 +1898,7 @@ func hit_enemy(index: int, dmg: float) -> void:
 			"node": e.node,
 			"vel": wvel,
 			"spin": Vector3(randf_range(-2.2,2.2), randf_range(-2.2,2.2), randf_range(-2.2,2.2)),
+			"splash": true,
 			"ttl": 4.0
 		}
 		wrecks.append(wreck_dict)
@@ -2229,14 +2260,11 @@ func _process(delta: float) -> void:
 		if wind.x > 0.15: w_arrow = ">"
 		elif wind.x < -0.15: w_arrow = "<"
 		flight_label.text = "SPD %d  ALT %d  G %.1f  WIND %s%d" % [int(airspeed), int((player.position.y + 14.0) * 18.0), g_force, w_arrow, int(absf(wind.x))]
-	smoke_timer -= delta
-	if health < max_health * 0.35 and smoke_timer <= 0:
-		smoke_timer = 0.16
-		var puff := GPUParticles3D.new()
-		puff.amount = 5
-		puff.lifetime = 0.9
-		puff.one_shot = true
-		puff.explosiveness = 0.9
+	if damage_smoke == null:
+		damage_smoke = GPUParticles3D.new()
+		damage_smoke.amount = 24
+		damage_smoke.lifetime = 0.9
+		damage_smoke.local_coords = false
 		var ppm := ParticleProcessMaterial.new()
 		ppm.direction = Vector3(0, 0.4, 1)
 		ppm.spread = 35.0
@@ -2246,15 +2274,21 @@ func _process(delta: float) -> void:
 		ppm.scale_min = 0.6
 		ppm.scale_max = 1.3
 		ppm.color = Color(0.25, 0.25, 0.25, 0.65)
-		puff.process_material = ppm
+		damage_smoke.process_material = ppm
 		var pquad := QuadMesh.new()
 		pquad.size = Vector2(0.9, 0.9)
-		pquad.material = mat(Color(0.25, 0.25, 0.25, 0.6), 0.0)
-		puff.draw_pass_1 = pquad
-		puff.position = player.position + Vector3(0, 0.3, 1.5)
-		add_child(puff)
-		puff.emitting = true
-		effects.append({"node": puff, "ttl": 1.2})
+		var pmat := StandardMaterial3D.new()
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.albedo_color = Color(0.25, 0.25, 0.25, 0.6)
+		pmat.albedo_texture = _trail_soft_texture()
+		pmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pquad.material = pmat
+		damage_smoke.draw_pass_1 = pquad
+		add_child(damage_smoke)
+		damage_smoke.emitting = false
+	damage_smoke.position = player.position + Vector3(0, 0.3, 1.5)
+	damage_smoke.emitting = health < max_health * 0.35 and playing and not game_over
 
 	rapid_timer = maxf(0.0, rapid_timer - delta)
 	if shield_max > 0 and time - last_hit_time > 5.0 and shield_hp < shield_max:
@@ -2276,8 +2310,11 @@ func _process(delta: float) -> void:
 		for off in offsets:
 			var bv := Vector3(player_vel.x - float(off) * 150.0 / 90.0 + randf_range(-1.6, 1.6), player_vel.y + randf_range(-1.6, 1.6), -(150.0 + (airspeed - 34.0) * 0.5))
 			fire_bullet(player.position + Vector3(off, -0.1, -0.6), true, bv)
-		var flash_node := Node3D.new()
-		sphere(flash_node, 0.42, Vector3.ZERO, mat(Color(1.0, 0.8, 0.3), 4.0), Vector3(1.6, 0.7, 1.0))
+		if muzzle_proto == null:
+			muzzle_proto = Node3D.new()
+			sphere(muzzle_proto, 0.42, Vector3.ZERO, mat(Color(1.0, 0.8, 0.3), 4.0), Vector3(1.6, 0.7, 1.0))
+			_set_mesh_shadows(muzzle_proto, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		var flash_node := muzzle_proto.duplicate() as Node3D
 		flash_node.position = player.position + Vector3(0, -0.1, -1.4)
 		add_child(flash_node)
 		effects.append({"node": flash_node, "ttl": 0.05})
@@ -2540,7 +2577,8 @@ func _process(delta: float) -> void:
 		wn.rotation += w.spin * delta
 		w.ttl -= delta
 		if wn.position.y <= -13.0:
-			explode(wn.position, true)
+			if w.get("splash", false):
+				explode(wn.position, false)
 			wn.queue_free()
 			wrecks.remove_at(wi)
 			continue
